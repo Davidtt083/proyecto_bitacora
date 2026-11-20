@@ -1,15 +1,19 @@
 from io import BytesIO
 from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo 
-import calendar
+from zoneinfo import ZoneInfo
 from flask import render_template, flash, redirect, url_for, request, abort, make_response
 from xhtml2pdf import pisa
 from flask_login import login_required, current_user
-from sqlalchemy import func, or_, cast, Date 
+from sqlalchemy import func, or_
 from app import db
 from app.main import bp
 from app.main.forms import BitacoraForm, EditUserAdminForm, EditReportAdminForm
-from app.models import Bitacora, User  
+from app.models import Bitacora, User, Turno, AsignacionTurno
+from app.utils import registrar_auditoria, ahora_local
+
+
+def _es_admin_o_rh():
+    return current_user.is_authenticated and current_user.rol in ('admin', 'rh')
 
 
 # --- RUTA PRINCIPAL (DASHBOARD) ---
@@ -19,8 +23,8 @@ from app.models import Bitacora, User
 def index():
     if current_user.rol == 'cliente':
         return redirect(url_for('main.cliente_dashboard'))
-    
-    if current_user.rol == 'admin':
+
+    if current_user.rol in ('admin', 'rh'):
         return redirect(url_for('main.admin_home'))
 
     return render_template('main/user_home.html', title='Inicio')
@@ -46,7 +50,7 @@ def nueva_bitacora():
     if form.validate_on_submit():
         dia_nuevo = form.periodo_semanal.data.strip()
         bitacoras_usuario = Bitacora.query.filter_by(user_id=current_user.id).all()
-        
+
         dias_duplicados = False
         for reporte_previo in bitacoras_usuario:
             if reporte_previo.periodo_semanal:
@@ -54,14 +58,14 @@ def nueva_bitacora():
                 if dia_nuevo in dias_viejos:
                     dias_duplicados = True
                     break
-        
+
         if dias_duplicados:
             flash(f'Ya tienes una actividad registrada con fecha: {dia_nuevo}. Selecciona otro día.', 'error')
             return render_template('main/index.html', title='Nueva Bitácora', form=form)
-        
+
         reporte = Bitacora(
             nombre_completo=form.nombre_completo.data,
-            empresa=current_user.empresa, 
+            empresa=current_user.empresa,
             puesto=form.puesto.data,
             periodo_semanal=form.periodo_semanal.data,
             nombre_jefe_inmediato=form.nombre_jefe_inmediato.data,
@@ -73,12 +77,12 @@ def nueva_bitacora():
             entregable_generado=form.entregable_generado.data,
             medio_entregable=form.medio_entregable.data,
             incidencias=form.incidencias.data,
-            autor=current_user 
+            autor=current_user
         )
         db.session.add(reporte)
         db.session.commit()
         flash('¡Tu reporte de bitácora ha sido guardado exitosamente!', 'guardado')
-        return redirect(url_for('main.nueva_bitacora')) 
+        return redirect(url_for('main.nueva_bitacora'))
 
     return render_template('main/index.html', title='Nueva Bitácora', form=form)
 
@@ -115,8 +119,8 @@ def mis_bitacoras():
     for r in reportes:
         r.periodo_visual = obtener_rango_semanal(r.periodo_semanal)
 
-    return render_template('main/mis_bitacoras.html', 
-                           title='Mis Bitácoras', 
+    return render_template('main/mis_bitacoras.html',
+                           title='Mis Bitácoras',
                            reportes=reportes,
                            fecha_inicio=fecha_inicio,
                            fecha_fin=fecha_fin)
@@ -125,42 +129,44 @@ def mis_bitacoras():
 # --- FUNCIÓN AUXILIAR PARA FILTRAR FECHAS ---
 def filtrar_reportes_por_fecha(reportes_base, tipo_filtro, fecha_inicio, fecha_fin, fechas_especificas):
     reportes_finales = []
-    
+
     if tipo_filtro == 'rango' and (fecha_inicio or fecha_fin):
         inicio_dt = datetime.strptime(fecha_inicio.strip(), '%Y-%m-%d').date() if fecha_inicio else datetime.min.date()
         fin_dt = datetime.strptime(fecha_fin.strip(), '%Y-%m-%d').date() if fecha_fin else datetime.max.date()
-        
+
         for r in reportes_base:
-            if not r.periodo_semanal: continue
+            if not r.periodo_semanal:
+                continue
             try:
                 fechas_str = [d.strip() for d in r.periodo_semanal.split('|') if d.strip()]
                 fechas_obj = [datetime.strptime(d, '%d/%m/%Y').date() for d in fechas_str]
-                
+
                 if any(inicio_dt <= f <= fin_dt for f in fechas_obj):
                     reportes_finales.append(r)
             except ValueError:
                 pass
-                
+
     elif tipo_filtro == 'especificas' and fechas_especificas:
         try:
             dias_buscar = [datetime.strptime(d.strip(), '%d/%m/%Y').date() for d in fechas_especificas.split(',') if d.strip()]
             for r in reportes_base:
-                if not r.periodo_semanal: continue
+                if not r.periodo_semanal:
+                    continue
                 fechas_str = [d.strip() for d in r.periodo_semanal.split('|') if d.strip()]
                 fechas_obj = [datetime.strptime(d, '%d/%m/%Y').date() for d in fechas_str]
-                
+
                 if any(f in dias_buscar for f in fechas_obj):
                     reportes_finales.append(r)
         except ValueError:
             pass
     else:
         reportes_finales = reportes_base
-        
+
     return reportes_finales
 
 
 def obtener_nombre_mes(yyyy_mm):
-    meses = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 
+    meses = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
              'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']
     año, mes = yyyy_mm.split('-')
     return f"{meses[int(mes)-1]} {año}"
@@ -174,41 +180,37 @@ def obtener_rango_semanal(cadena_fechas):
             lunes = fecha_dt - timedelta(days=fecha_dt.weekday())
             viernes = lunes + timedelta(days=4)
             return f"Lun {lunes.strftime('%d/%m')} - Vie {viernes.strftime('%d/%m')}"
-        except:
+        except Exception:
             return cadena_fechas
     else:
         return cadena_fechas
 
 
-# --- RUTAS DE ADMINISTRACIÓN ---
+# --- RUTAS DE ADMINISTRACIÓN Y RH ---
 @bp.route('/admin/inicio')
 @login_required
 def admin_home():
-    if current_user.rol != 'admin':
+    if not _es_admin_o_rh():
         return redirect(url_for('main.index'))
-    return render_template('main/admin_home.html', title='Inicio Admin')
+    return render_template('main/admin_home.html', title='Inicio Admin / RH')
 
 
 @bp.route('/admin/dashboard')
 @login_required
 def admin_dashboard():
-    if current_user.rol != 'admin':
+    if not _es_admin_o_rh():
         return redirect(url_for('main.index'))
-    
-    # 1. Obtener parámetros de filtros
+
     search_query = request.args.get('q', '')
     empresa_filter = request.args.get('empresa', '')
     status_filter = request.args.get('status', '')
-    
+
     tipo_filtro = request.args.get('tipo_filtro', 'rango')
     fecha_inicio = request.args.get('fecha_inicio', '')
     fecha_fin = request.args.get('fecha_fin', '')
     fechas_especificas = request.args.get('fechas_especificas', '')
 
-    # Lista de empresas siempre disponible para el selector
     empresas = [e[0] for e in db.session.query(User.empresa).distinct().all() if e[0]]
-
-    # 2. Verificar si el usuario aplicó al menos un filtro
     hay_filtros = bool(search_query or empresa_filter or status_filter or fecha_inicio or fecha_fin or fechas_especificas)
 
     if hay_filtros:
@@ -233,7 +235,6 @@ def admin_dashboard():
         reportes_base = query.order_by(Bitacora.timestamp.desc()).all()
         reportes = filtrar_reportes_por_fecha(reportes_base, tipo_filtro, fecha_inicio, fecha_fin, fechas_especificas)
 
-        # Formatear datos individuales para cada fila de la bitácora
         for r in reportes:
             if r.periodo_semanal:
                 dias_lista = [d.strip() for d in r.periodo_semanal.split('|') if d.strip()]
@@ -246,7 +247,7 @@ def admin_dashboard():
 
                 r.dias_contados = len(dias_lista)
                 r.fechas_especificas = ", ".join(dias_lista)
-                
+
                 if len(dias_lista) > 1:
                     r.rango_periodo = f"{dias_lista[0]} - {dias_lista[-1]}"
                 elif len(dias_lista) == 1:
@@ -270,11 +271,10 @@ def admin_dashboard():
 
         reportes = sorted(reportes, key=obtener_fecha_sort, reverse=False)
     else:
-        # Si entra por primera vez sin filtros, la lista inicia vacía
         reportes = []
 
-    return render_template('main/admin_dashboard.html', 
-                           title='Panel Admin', 
+    return render_template('main/admin_dashboard.html',
+                           title='Panel Admin',
                            reportes=reportes,
                            search_query=search_query,
                            empresa_filter=empresa_filter,
@@ -305,18 +305,18 @@ def cliente_dashboard():
     for reporte in reportes:
         reporte.periodo_visual = obtener_rango_semanal(reporte.periodo_semanal)
 
-    return render_template('main/cliente_dashboard.html', 
-                           title='Panel Cliente', 
+    return render_template('main/cliente_dashboard.html',
+                           title='Panel Cliente',
                            reportes=reportes)
 
 
-# --- GESTIÓN DE USUARIOS (CON BÚSQUEDA Y ESTATUS) ---
+# --- GESTIÓN DE USUARIOS (CON BÚSQUEDA, JEFES, TURNO Y BAJA LÓGICA) ---
 @bp.route('/admin/usuarios')
 @login_required
 def users_list():
-    if current_user.rol != 'admin':
+    if not _es_admin_o_rh():
         abort(403)
-        
+
     search_query = request.args.get('q', '')
     query = User.query
 
@@ -328,9 +328,9 @@ def users_list():
             User.empresa_origen.ilike(f'%{search_query}%'),
             User.rol.ilike(f'%{search_query}%')
         ]
-        
+
         q_lower = search_query.lower().strip()
-        if 'no vigente' in q_lower or 'inactivo' in q_lower:
+        if 'no vigente' in q_lower or 'inactivo' in q_lower or 'baja' in q_lower:
             filtros.append(User.activo == False)
         elif 'vigente' in q_lower or 'activo' in q_lower:
             filtros.append(User.activo == True)
@@ -338,42 +338,166 @@ def users_list():
         query = query.filter(or_(*filtros))
 
     usuarios = query.order_by(User.nombre).all()
-    
-    return render_template('main/users_list.html', 
-                           title='Gestión de Usuarios', 
-                           usuarios=usuarios, 
+
+    # Mapear turno vigente actual para mostrar en tabla
+    turnos_activos = {}
+    asignaciones = AsignacionTurno.query.filter(AsignacionTurno.fecha_fin.is_(None)).all()
+    for a in asignaciones:
+        turnos_activos[a.user_id] = a.turno.nombre if a.turno else '-'
+
+    return render_template('main/users_list.html',
+                           title='Gestión de Usuarios',
+                           usuarios=usuarios,
+                           turnos_activos=turnos_activos,
                            search_query=search_query)
 
 
 @bp.route('/admin/usuario/<int:user_id>/editar', methods=['GET', 'POST'])
 @login_required
 def edit_user(user_id):
-    if current_user.rol != 'admin':
+    if not _es_admin_o_rh():
         abort(403)
-        
+
     user = User.query.get_or_404(user_id)
+
+    # Protección: RH no puede modificar cuentas Administrador Maestro
+    if current_user.rol == 'rh' and user.rol == 'admin':
+        flash('Solo un Administrador Maestro puede modificar cuentas de administrador.', 'danger')
+        return redirect(url_for('main.users_list'))
+
     form = EditUserAdminForm()
 
+    # Cargar opciones dinámicas de jefes y turnos
+    jefes = User.query.filter(
+        User.activo == True,
+        User.id != user.id,
+        User.rol.in_(['jefe', 'rh', 'admin'])
+    ).order_by(User.nombre).all()
+    form.jefe_id.choices = [(0, '--- Sin jefe asignado ---')] + [
+        (j.id, f"{j.nombre} ({j.rol.upper()})") for j in jefes
+    ]
+
+    turnos = Turno.query.filter_by(activo=True).order_by(Turno.nombre).all()
+    form.turno_id.choices = [(0, '--- Sin turno asignado ---')] + [
+        (t.id, t.nombre) for t in turnos
+    ]
+
+    if current_user.rol == 'rh':
+        form.rol.choices = [c for c in form.rol.choices if c[0] != 'admin']
+
+    # Asegurar que si el usuario tenía una empresa legacy que no está en la lista, aparezca en choices
+    if user.empresa and all(c[0] != user.empresa for c in form.empresa.choices):
+        form.empresa.choices.append((user.empresa, user.empresa))
+
+    asignacion_actual = AsignacionTurno.query.filter_by(
+        user_id=user.id, fecha_fin=None
+    ).order_by(AsignacionTurno.fecha_inicio.desc()).first()
+
     if form.validate_on_submit():
-        user.nombre = form.nombre.data
-        user.email = form.email.data
-        user.telefono = form.telefono.data 
+        if current_user.rol == 'rh' and form.rol.data == 'admin':
+            abort(403)
+
+        nuevo_email = form.email.data.strip().lower()
+        otro_con_email = User.query.filter(
+            db.func.lower(User.email) == nuevo_email,
+            User.id != user.id
+        ).first()
+        if otro_con_email:
+            flash('Ese correo electrónico ya pertenece a otro usuario.', 'danger')
+            return render_template('main/edit_user.html', title='Editar Usuario', form=form, user=user)
+
+        datos_antes = {
+            'nombre': user.nombre,
+            'email': user.email,
+            'rol': user.rol,
+            'empresa': user.empresa,
+            'jefe_id': user.jefe_id,
+            'zona_horaria': user.zona_horaria,
+            'modalidad_trabajo': user.modalidad_trabajo,
+            'activo': user.activo,
+            'turno_id': asignacion_actual.turno_id if asignacion_actual else None
+        }
+
+        jefe_sel = User.query.get(form.jefe_id.data) if form.jefe_id.data and form.jefe_id.data > 0 else None
+        nombre_jefe_texto = (form.jefe_directo.data or '').strip() or (jefe_sel.nombre if jefe_sel else user.jefe_directo)
+        cargo_jefe_texto = (form.cargo_jefe.data or '').strip() or (jefe_sel.puesto if jefe_sel and jefe_sel.puesto else user.cargo_jefe)
+
+        user.nombre = form.nombre.data.strip()
+        user.email = nuevo_email
+        user.telefono = form.telefono.data.strip()
         user.empresa = form.empresa.data
         user.empresa_origen = form.empresa_origen.data
-        user.puesto = form.puesto.data
-        user.jefe_directo = form.jefe_directo.data
+        user.puesto = form.puesto.data.strip()
+        user.proyecto_actual = (form.proyecto_actual.data or '').strip() or user.proyecto_actual
+        user.jefe_id = jefe_sel.id if jefe_sel else None
+        user.jefe_directo = nombre_jefe_texto
+        user.cargo_jefe = cargo_jefe_texto
+        user.zona_horaria = form.zona_horaria.data
+        user.modalidad_trabajo = form.modalidad_trabajo.data
+        user.aplica_horas_extra = form.aplica_horas_extra.data
+        user.fecha_ingreso = form.fecha_ingreso.data
         user.rol = form.rol.data
-        user.activo = (form.status.data == '1')
-        
+
+        estaba_activo = user.activo
+        nuevo_activo = (form.status.data == '1')
+        user.activo = nuevo_activo
+        hoy_local = ahora_local(user.zona_horaria).date()
+
+        if estaba_activo and not nuevo_activo:
+            user.fecha_baja = hoy_local
+            user.motivo_baja = 'Desactivado desde edición de perfil'
+        elif not estaba_activo and nuevo_activo:
+            user.fecha_baja = None
+            user.motivo_baja = None
+
         if form.password.data:
             user.set_password(form.password.data)
-            
+
+        # Actualizar asignación de turno si cambió
+        nuevo_turno_id = form.turno_id.data if form.turno_id.data and form.turno_id.data > 0 else None
+        turno_anterior_id = asignacion_actual.turno_id if asignacion_actual else None
+
+        if nuevo_turno_id != turno_anterior_id:
+            if asignacion_actual:
+                asignacion_actual.fecha_fin = hoy_local - timedelta(days=1) if asignacion_actual.fecha_inicio < hoy_local else hoy_local
+            if nuevo_turno_id:
+                nueva_asig = AsignacionTurno(
+                    user_id=user.id,
+                    turno_id=nuevo_turno_id,
+                    fecha_inicio=hoy_local,
+                    asignado_por_id=current_user.id
+                )
+                db.session.add(nueva_asig)
+
+        # Sincronizar campos básicos en bitácoras existentes
         for reporte in user.bitacoras:
-            reporte.nombre_completo = form.nombre.data
-            reporte.empresa = form.empresa.data
-            reporte.puesto = form.puesto.data
-            reporte.nombre_jefe_inmediato = form.jefe_directo.data
-            
+            reporte.nombre_completo = user.nombre
+            reporte.empresa = user.empresa
+            reporte.puesto = user.puesto
+            if user.jefe_directo:
+                reporte.nombre_jefe_inmediato = user.jefe_directo
+
+        datos_despues = {
+            'nombre': user.nombre,
+            'email': user.email,
+            'rol': user.rol,
+            'empresa': user.empresa,
+            'jefe_id': user.jefe_id,
+            'zona_horaria': user.zona_horaria,
+            'modalidad_trabajo': user.modalidad_trabajo,
+            'activo': user.activo,
+            'turno_id': nuevo_turno_id
+        }
+
+        registrar_auditoria(
+            tabla='users',
+            registro_id=user.id,
+            accion='UPDATE',
+            motivo='Actualización administrativa de perfil laboral',
+            antes=datos_antes,
+            despues=datos_despues
+        )
+
         db.session.commit()
         flash(f'Usuario {user.nombre} actualizado correctamente.', 'success')
         return redirect(url_for('main.users_list'))
@@ -385,7 +509,15 @@ def edit_user(user_id):
         form.empresa.data = user.empresa
         form.empresa_origen.data = user.empresa_origen
         form.puesto.data = user.puesto
+        form.proyecto_actual.data = user.proyecto_actual
+        form.jefe_id.data = user.jefe_id or 0
         form.jefe_directo.data = user.jefe_directo
+        form.cargo_jefe.data = user.cargo_jefe
+        form.turno_id.data = asignacion_actual.turno_id if asignacion_actual else 0
+        form.zona_horaria.data = user.zona_horaria or 'America/Mexico_City'
+        form.modalidad_trabajo.data = user.modalidad_trabajo or 'presencial'
+        form.aplica_horas_extra.data = user.aplica_horas_extra
+        form.fecha_ingreso.data = user.fecha_ingreso
         form.rol.data = user.rol
         form.status.data = '1' if user.activo else '0'
 
@@ -395,18 +527,49 @@ def edit_user(user_id):
 @bp.route('/admin/usuario/<int:user_id>/eliminar', methods=['POST'])
 @login_required
 def delete_user(user_id):
-    if current_user.rol != 'admin':
+    """Baja lógica obligatoria para cumplir retención legal LFT (1 año post-baja)."""
+    if not _es_admin_o_rh():
         abort(403)
-        
-    user = User.query.get_or_404(user_id)
-    
-    if user.id == current_user.id:
-        flash('No puedes eliminar tu propia cuenta de administrador.', 'danger')
-        return redirect(url_for('main.admin_dashboard'))
 
-    db.session.delete(user)
+    user = User.query.get_or_404(user_id)
+
+    if user.id == current_user.id:
+        flash('No puedes dar de baja tu propia cuenta.', 'danger')
+        return redirect(url_for('main.users_list'))
+
+    if current_user.rol == 'rh' and user.rol == 'admin':
+        flash('No tienes permiso para dar de baja a un Administrador Maestro.', 'danger')
+        return redirect(url_for('main.users_list'))
+
+    motivo_baja = request.form.get('motivo_baja', '').strip()
+    if not motivo_baja:
+        flash('Es obligatorio especificar el motivo de la baja para el historial legal.', 'danger')
+        return redirect(url_for('main.users_list'))
+
+    hoy_local = ahora_local(user.zona_horaria).date()
+    user.activo = False
+    user.fecha_baja = hoy_local
+    user.motivo_baja = motivo_baja
+
+    # Cerrar asignaciones de turno activas
+    asignaciones_abiertas = AsignacionTurno.query.filter_by(user_id=user.id, fecha_fin=None).all()
+    for a in asignaciones_abiertas:
+        a.fecha_fin = hoy_local
+
+    registrar_auditoria(
+        tabla='users',
+        registro_id=user.id,
+        accion='SOFT_DELETE',
+        motivo=motivo_baja,
+        antes={'activo': True, 'fecha_baja': None},
+        despues={'activo': False, 'fecha_baja': str(hoy_local), 'motivo_baja': motivo_baja}
+    )
+
     db.session.commit()
-    flash(f'El usuario {user.nombre} y TODOS sus reportes han sido eliminados.', 'success')
+    flash(
+        f'Se registró la baja lógica de {user.nombre}. Sus registros históricos y de asistencia permanecen resguardados por ley.',
+        'success'
+    )
     return redirect(url_for('main.users_list'))
 
 
@@ -414,9 +577,9 @@ def delete_user(user_id):
 @bp.route('/admin/usuario/<int:user_id>/bitacoras')
 @login_required
 def user_reports_admin(user_id):
-    if current_user.rol != 'admin':
+    if not _es_admin_o_rh():
         abort(403)
-        
+
     usuario = User.query.get_or_404(user_id)
     reportes = Bitacora.query.filter_by(user_id=user_id).order_by(Bitacora.timestamp.desc()).all()
 
@@ -429,10 +592,10 @@ def user_reports_admin(user_id):
                 r.fecha_iso = fechas_obj[0].strftime('%Y-%m-%d')
             except ValueError:
                 r.fecha_iso = "0000-00-00"
-            
+
             r.dias_contados = len(dias_lista)
             r.fechas_especificas = ", ".join(dias_lista)
-            
+
             if len(dias_lista) > 1:
                 r.rango_periodo = f"{dias_lista[0]} - {dias_lista[-1]}"
             elif len(dias_lista) == 1:
@@ -456,18 +619,18 @@ def user_reports_admin(user_id):
 
     reportes = sorted(reportes, key=obtener_fecha_sort, reverse=True)
 
-    return render_template('main/user_reports_admin.html', 
-                           title=f'Bitácoras de {usuario.nombre}', 
-                           usuario=usuario, 
+    return render_template('main/user_reports_admin.html',
+                           title=f'Bitácoras de {usuario.nombre}',
+                           usuario=usuario,
                            reportes=reportes)
 
 
 @bp.route('/admin/usuario/<int:user_id>/exportar_pdf')
 @login_required
 def user_reports_pdf(user_id):
-    if current_user.rol != 'admin':
+    if not _es_admin_o_rh():
         abort(403)
-        
+
     usuario = User.query.get_or_404(user_id)
     reportes = Bitacora.query.filter_by(user_id=user_id).order_by(Bitacora.timestamp.desc()).all()
 
@@ -476,7 +639,7 @@ def user_reports_pdf(user_id):
             dias_lista = [d.strip() for d in r.periodo_semanal.split('|') if d.strip()]
             r.dias_contados = len(dias_lista)
             r.fechas_especificas = ", ".join(dias_lista)
-            
+
             if len(dias_lista) > 1:
                 r.rango_periodo = f"{dias_lista[0]} - {dias_lista[-1]}"
             elif len(dias_lista) == 1:
@@ -488,16 +651,15 @@ def user_reports_pdf(user_id):
             r.fechas_especificas = "-"
             r.rango_periodo = "-"
 
-    # Construir fecha y hora exacta de emisión en el encabezado
     meses_es = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']
     hoy = datetime.now(ZoneInfo("America/Mexico_City"))
     fecha_hoy = f"{hoy.day} de {meses_es[hoy.month-1]} de {hoy.year} a las {hoy.strftime('%H:%M')} hrs"
 
-    html = render_template('main/pdf_user_reports.html', 
-                           usuario=usuario, 
+    html = render_template('main/pdf_user_reports.html',
+                           usuario=usuario,
                            reportes=reportes,
                            fecha_hoy=fecha_hoy)
-    
+
     result = BytesIO()
     pdf = pisa.CreatePDF(BytesIO(html.encode('utf-8')), dest=result, encoding='utf-8')
 
@@ -509,7 +671,7 @@ def user_reports_pdf(user_id):
     response.headers['Content-Type'] = 'application/pdf'
     nombre_archivo = f"bitacoras_{usuario.nombre.replace(' ', '_').lower()}.pdf"
     response.headers['Content-Disposition'] = f'attachment; filename={nombre_archivo}'
-    
+
     return response
 
 
@@ -518,8 +680,15 @@ def user_reports_pdf(user_id):
 def delete_report(report_id):
     if current_user.rol != 'admin':
         abort(403)
-        
+
     reporte = Bitacora.query.get_or_404(report_id)
+    registrar_auditoria(
+        tabla='bitacoras',
+        registro_id=reporte.id,
+        accion='DELETE',
+        motivo='Eliminación administrativa de fila de bitácora',
+        antes={'nombre': reporte.nombre_completo, 'periodo': reporte.periodo_semanal}
+    )
     db.session.delete(reporte)
     db.session.commit()
     flash('El reporte de bitácora ha sido eliminado.', 'success')
@@ -530,9 +699,9 @@ def delete_report(report_id):
 @bp.route('/admin/exportar_pdf')
 @login_required
 def export_pdf():
-    if current_user.rol != 'admin':
+    if not _es_admin_o_rh():
         abort(403)
-    
+
     search_query = request.args.get('q', '')
     empresa_filter = request.args.get('empresa', '')
     status_filter = request.args.get('status', '')
@@ -540,7 +709,7 @@ def export_pdf():
     fecha_inicio = request.args.get('fecha_inicio', '')
     fecha_fin = request.args.get('fecha_fin', '')
     fechas_especificas = request.args.get('fechas_especificas', '')
-    
+
     responsable = current_user.nombre
 
     if not empresa_filter:
@@ -560,7 +729,7 @@ def export_pdf():
                 Bitacora.empresa.ilike(f'%{search_query}%')
             )
         )
-        
+
     query = query.filter(Bitacora.empresa == empresa_filter)
 
     if status_filter:
@@ -592,8 +761,8 @@ def export_pdf():
         headline_title = f"Informe de días específicos: {fechas_especificas_clean}"
 
     consultores_agrupados = {}
-    empresa_origen_general = "" 
-    
+    empresa_origen_general = ""
+
     for r in reportes:
         usuario_id = r.autor.id
         if not empresa_origen_general and r.autor.empresa_origen:
@@ -608,7 +777,7 @@ def export_pdf():
                 'dias_asignados': 0,
                 'fechas_especificas_list': []
             }
-        
+
         if r.periodo_semanal:
             dias_str = [d.strip() for d in r.periodo_semanal.split('|') if d.strip()]
             num_dias = len(dias_str)
@@ -646,13 +815,13 @@ def export_pdf():
     else:
         filename = f"informemensualpordiasespecificos_{hoy_str}.pdf"
 
-    html = render_template('main/pdf_report.html', 
+    html = render_template('main/pdf_report.html',
                            lista_consultores=lista_consultores,
                            total_consultores=total_consultores,
                            fecha_hoy=fecha_hoy,
                            headline_title=headline_title,
-                           empresa_cliente=empresa_filter, 
-                           empresa_origen=empresa_origen_general, 
+                           empresa_cliente=empresa_filter,
+                           empresa_origen=empresa_origen_general,
                            responsable=responsable)
 
     result = BytesIO()
@@ -665,19 +834,17 @@ def export_pdf():
     response = make_response(result.getvalue())
     response.headers['Content-Type'] = 'application/pdf'
     response.headers['Content-Disposition'] = f'attachment; filename={filename}'
-    
+
     return response
 
 
 # --- EXPORTAR TABLA DE BITÁCORAS PDF (HORIZONTAL) ---
-# --- EXPORTAR TABLA DE BITÁCORAS PDF (HORIZONTAL) ---
 @bp.route('/admin/exportar_tabla_pdf')
 @login_required
 def export_table_pdf():
-    if current_user.rol != 'admin':
+    if not _es_admin_o_rh():
         abort(403)
-    
-    # 1. Obtener parámetros de búsqueda y filtros
+
     search_query = request.args.get('q', '')
     empresa_filter = request.args.get('empresa', '')
     status_filter = request.args.get('status', '')
@@ -686,7 +853,6 @@ def export_table_pdf():
     fecha_fin = request.args.get('fecha_fin', '')
     fechas_especificas = request.args.get('fechas_especificas', '')
 
-    # Leer parámetros de ordenamiento enviados desde la vista interactiva del Dashboard
     sort_col = request.args.get('sort_col', type=int)
     sort_dir = request.args.get('sort_dir', 'asc')
 
@@ -708,26 +874,21 @@ def export_table_pdf():
     if status_filter:
         query = query.filter(Bitacora.status == status_filter)
 
-    # 2. Filtrar fechas reales
     reportes_base = query.order_by(Bitacora.timestamp.desc()).all()
     reportes = filtrar_reportes_por_fecha(reportes_base, tipo_filtro, fecha_inicio, fecha_fin, fechas_especificas)
 
-    # 3. Formatear datos individuales para cada fila de la bitácora
     for r in reportes:
         if r.periodo_semanal:
             dias_lista = [d.strip() for d in r.periodo_semanal.split('|') if d.strip()]
-            
-            # Ordenar fechas internas del reporte cronológicamente
             try:
                 fechas_obj = sorted([datetime.strptime(d, '%d/%m/%Y').date() for d in dias_lista])
                 dias_lista = [f.strftime('%d/%m/%Y') for f in fechas_obj]
             except ValueError:
                 pass
-            
+
             r.dias_contados = len(dias_lista)
             r.fechas_especificas = ", ".join(dias_lista)
-            
-            # Formato de periodo limpio (sin 'Día' ni 'Semana del')
+
             if len(dias_lista) > 1:
                 r.rango_periodo = f"{dias_lista[0]} - {dias_lista[-1]}"
             elif len(dias_lista) == 1:
@@ -739,12 +900,11 @@ def export_table_pdf():
             r.fechas_especificas = "-"
             r.rango_periodo = "-"
 
-    # 4. Sistema de ordenamiento idéntico al que está en pantalla
     if sort_col is not None:
         is_reverse = (sort_dir == 'desc')
-        
+
         def obtener_llave_ordenamiento(rep):
-            if sort_col in [0, 1]:  # Periodo o Fechas específicas
+            if sort_col in [0, 1]:
                 if not rep.periodo_semanal:
                     return datetime.min.date()
                 try:
@@ -784,7 +944,6 @@ def export_table_pdf():
 
         reportes = sorted(reportes, key=obtener_llave_ordenamiento, reverse=is_reverse)
     else:
-        # Ordenamiento ascendente cronológico por defecto
         def obtener_fecha_sort(rep):
             if not rep.periodo_semanal:
                 return datetime.min.date()
@@ -795,12 +954,10 @@ def export_table_pdf():
                 return datetime.min.date()
         reportes = sorted(reportes, key=obtener_fecha_sort, reverse=False)
 
-    # 5. Construir fecha, hora exacta y desglose de criterios para el encabezado ejecutivo
     meses_es = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']
     hoy = datetime.now(ZoneInfo("America/Mexico_City"))
     fecha_hoy = f"{hoy.day} de {meses_es[hoy.month-1]} de {hoy.year} a las {hoy.strftime('%H:%M')} hrs"
 
-    # Determinar si fue por rango, por días específicos o general
     if tipo_filtro == 'rango' and (fecha_inicio or fecha_fin):
         criterio_busqueda = "Por Rango de Fechas"
         if fecha_inicio and fecha_fin:
@@ -827,8 +984,7 @@ def export_table_pdf():
 
     empresa_filtro_texto = empresa_filter if empresa_filter else "Todas las empresas"
 
-    # 6. Renderizar plantilla PDF pasando los nuevos datos del encabezado
-    html = render_template('main/pdf_table.html', 
+    html = render_template('main/pdf_table.html',
                            reportes=reportes,
                            fecha_hoy=fecha_hoy,
                            criterio_busqueda=criterio_busqueda,
@@ -849,17 +1005,18 @@ def export_table_pdf():
     return response
 
 
-# --- EDITAR FILA DE BITÁCORA COMO ADMIN ---
+# --- EDITAR FILA DE BITÁCORA COMO ADMIN/RH ---
 @bp.route('/admin/bitacora/<int:report_id>/editar', methods=['GET', 'POST'])
 @login_required
 def edit_report(report_id):
-    if current_user.rol != 'admin':
+    if not _es_admin_o_rh():
         abort(403)
-        
+
     reporte = Bitacora.query.get_or_404(report_id)
     form = EditReportAdminForm()
 
     if form.validate_on_submit():
+        antes = {'status': reporte.status, 'periodo': reporte.periodo_semanal}
         reporte.nombre_completo = form.nombre_completo.data
         reporte.empresa = form.empresa.data
         reporte.puesto = form.puesto.data
@@ -873,7 +1030,15 @@ def edit_report(report_id):
         reporte.entregable_generado = form.entregable_generado.data
         reporte.medio_entregable = form.medio_entregable.data
         reporte.incidencias = form.incidencias.data
-        
+
+        registrar_auditoria(
+            tabla='bitacoras',
+            registro_id=reporte.id,
+            accion='UPDATE',
+            motivo='Corrección administrativa de bitácora',
+            antes=antes,
+            despues={'status': reporte.status, 'periodo': reporte.periodo_semanal}
+        )
         db.session.commit()
         flash('La fila de la bitácora ha sido corregida y actualizada exitosamente.', 'success')
         return redirect(url_for('main.admin_dashboard'))
@@ -901,20 +1066,20 @@ def edit_report(report_id):
 @login_required
 def edit_my_report(report_id):
     reporte = Bitacora.query.get_or_404(report_id)
-    
+
     if reporte.user_id != current_user.id:
         abort(403)
-        
+
     form = BitacoraForm()
-    
+
     if form.validate_on_submit():
         dia_nuevo = form.periodo_semanal.data.strip()
-        
+
         bitacoras_usuario = Bitacora.query.filter(
             Bitacora.user_id == current_user.id,
             Bitacora.id != report_id
         ).all()
-        
+
         dias_duplicados = False
         for reporte_previo in bitacoras_usuario:
             if reporte_previo.periodo_semanal:
@@ -922,11 +1087,11 @@ def edit_my_report(report_id):
                 if dia_nuevo in dias_viejos:
                     dias_duplicados = True
                     break
-        
+
         if dias_duplicados:
             flash(f'Ya tienes una actividad registrada con fecha: {dia_nuevo}. Selecciona otro día.', 'error')
             return render_template('main/edit_my_report.html', title='Corregir Bitácora', form=form, reporte=reporte)
-        
+
         reporte.periodo_semanal = form.periodo_semanal.data
         reporte.proyecto_actual = form.proyecto_actual.data
         reporte.actividades = form.actividades.data
@@ -935,11 +1100,11 @@ def edit_my_report(report_id):
         reporte.entregable_generado = form.entregable_generado.data
         reporte.medio_entregable = form.medio_entregable.data
         reporte.incidencias = form.incidencias.data
-        
+
         db.session.commit()
         flash('La bitácora ha sido corregida y actualizada exitosamente.', 'editado')
         return redirect(url_for('main.edit_my_report', report_id=reporte.id))
-        
+
     elif request.method == 'GET':
         form.nombre_completo.data = reporte.nombre_completo
         form.empresa.data = reporte.empresa
@@ -954,5 +1119,5 @@ def edit_my_report(report_id):
         form.entregable_generado.data = reporte.entregable_generado
         form.medio_entregable.data = reporte.medio_entregable
         form.incidencias.data = reporte.incidencias
-        
+
     return render_template('main/edit_my_report.html', title='Corregir Bitácora', form=form, reporte=reporte)

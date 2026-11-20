@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ title }}</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background-color: #f0f2f5; margin: 0; padding: 20px; color: #333; }
+        .container { max-width: 1200px; margin: auto; }
+        .header-admin { background: white; padding: 20px 25px; border-radius: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.06); display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }
+        .grid-two { display: grid; grid-template-columns: 1fr 1.2fr; gap: 20px; align-items: start; }
+        .card { background: white; padding: 25px; border-radius: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.06); }
+        .card h3 { margin-top: 0; border-bottom: 2px solid #f1f5f9; padding-bottom: 10px; font-size: 1.15rem; }
+        .form-group { display: flex; flex-direction: column; margin-bottom: 15px; }
+        label { font-weight: 600; font-size: 13px; margin-bottom: 6px; color: #475569; }
+        input[type="text"], input[type="number"], input[type="date"], select {
+            padding: 10px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 14px; width: 100%; box-sizing: border-box;
+        }
+        .check-row { display: flex; align-items: flex-start; gap: 10px; background: #f8fafc; padding: 12px; border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 14px; }
+        .check-row input { width: 18px; height: 18px; margin-top: 2px; cursor: pointer; }
+        .check-row label { margin: 0; cursor: pointer; font-size: 13px; color: #1e293b; }
+        .btn { padding: 10px 18px; border-radius: 8px; font-weight: bold; border: none; cursor: pointer; text-decoration: none; display: inline-block; color: white; font-size: 14px; }
+        .btn-back { background: #343a40; }
+        .btn-primary { background: #007bff; width: 100%; }
+        .btn-success { background: #28a745; width: 100%; }
+        .summary-box {
+            margin-top: 20px; background: #f0fdf4; border: 1px solid #bbf7d0;
+            border-radius: 10px; padding: 14px; font-size: 12.5px; color: #166534;
+        }
+        .summary-box ul { margin: 8px 0 0 0; padding-left: 18px; line-height: 1.6; }
+        table { width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 13px; }
+        th { background: #5a5a5a; color: white; padding: 10px; text-align: left; }
+        td { padding: 10px; border-bottom: 1px solid #f0f0f0; vertical-align: middle; }
+        @media (max-width: 900px) { .grid-two { grid-template-columns: 1fr; } }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header-admin">
+            <div>
+                <h2 style="margin: 0;">Políticas de asistencia y días festivos</h2>
+                <p style="margin: 5px 0 0 0; color: #666; font-size: 14px;">Ajusta reglas de acumulación de retardos, geolocalización y días inhábiles LFT.</p>
+            </div>
+            <a href="{{ url_for('main.admin_home') }}" class="btn btn-back">← Volver al inicio</a>
+        </div>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, message in messages %}
+            <div style="background: {{ '#f8d7da' if category == 'danger' else '#d4edda' }}; color: {{ '#721c24' if category == 'danger' else '#155724' }}; padding: 12px 15px; border-radius: 8px; margin-bottom: 18px; font-weight: 600;">
+                {{ message }}
+            </div>
+            {% endfor %}
+        {% endif %}
+        {% endwith %}
+
+        <div class="grid-two">
+            <!-- POLÍTICAS GENERALES -->
+            <div class="card">
+                <h3>Reglas generales de la empresa</h3>
+                <form method="POST">
+                    <input type="hidden" name="accion_form" value="guardar_politica">
+
+                    <div class="form-group">
+                        <label>Umbral de retardos acumulados para falta</label>
+                        <input type="number" min="1" max="15" name="umbral_retardos_falta" value="{{ politica.umbral_retardos_falta }}" required>
+                        <small style="color: #64748b; margin-top: 4px;">Ejemplo: al llegar a 3 retardos mayores equivalentes se genera alerta a RH / falta administrativa.</small>
+                    </div>
+
+                    <div class="form-group">
+                        <label>Periodo de acumulación de retardos</label>
+                        <select name="periodo_acumulacion">
+                            <option value="mes_calendario" {{ 'selected' if politica.periodo_acumulacion == 'mes_calendario' }}>Mes calendario (del día 1 al cierre de mes)</option>
+                            <option value="30_dias_moviles" {{ 'selected' if politica.periodo_acumulacion == '30_dias_moviles' }}>Últimos 30 días móviles</option>
+                        </select>
+                    </div>
+
+                    <div class="check-row">
+                        <input type="checkbox" id="blk_geo" name="bloquear_entrada_sin_geo" {{ 'checked' if politica.bloquear_entrada_sin_geo }}>
+                        <label for="blk_geo">
+                            <strong>Bloquear entrada sin geolocalización (home office / campo)</strong><br>
+                            <span style="color: #64748b; font-weight: normal;">Si está desactivado, permite checar pero marca advertencia de "Sin ubicación verificada" para RH.</span>
+                        </label>
+                    </div>
+
+                    <div class="check-row">
+                        <input type="checkbox" id="adm_triples" name="solo_admin_autoriza_triples" {{ 'checked' if politica.solo_admin_autoriza_triples }}>
+                        <label for="adm_triples">
+                            <strong>Solo administrador maestro autoriza horas extra triples (&gt;9 h/semana)</strong><br>
+                            <span style="color: #64748b; font-weight: normal;">Si está desactivado, tanto RH como el administrador pueden autorizar excedentes legales.</span>
+                        </label>
+                    </div>
+
+                    <button type="submit" class="btn btn-primary">Guardar políticas</button>
+                </form>
+
+                <!-- RESUMEN VISUAL DE LA CONFIGURACIÓN GUARDADA -->
+                <div class="summary-box">
+                    <strong>✔ Configuración vigente en base de datos:</strong>
+                    <ul>
+                        <li><strong>Umbral para falta:</strong> {{ politica.umbral_retardos_falta }} retardos acumulados.</li>
+                        <li><strong>Periodo de conteo:</strong> {{ 'Mes calendario' if politica.periodo_acumulacion == 'mes_calendario' else 'Últimos 30 días móviles' }}.</li>
+                        <li><strong>Geolocalización:</strong> {{ 'Bloquea entrada sin ubicación' if politica.bloquear_entrada_sin_geo else 'Permite entrada marcando aviso' }}.</li>
+                        <li><strong>Horas extra triples (&gt;9 h):</strong> {{ 'Solo administrador maestro' if politica.solo_admin_autoriza_triples else 'Administrador y RH' }}.</li>
+                    </ul>
+                    {% if ultima_actualizacion %}
+                    <div style="margin-top: 8px; font-size: 11.5px; color: #15803d;">
+                        Última actualización: <strong>{{ ultima_actualizacion }}</strong>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+
+            <!-- DÍAS FESTIVOS -->
+            <div class="card">
+                <h3>Días festivos e inhábiles (Art. 74 LFT)</h3>
+                <form method="POST" style="background: #f8fafc; padding: 15px; border-radius: 10px; border: 1px solid #e2e8f0; margin-bottom: 15px;">
+                    <input type="hidden" name="accion_form" value="agregar_festivo">
+                    <div style="display: grid; grid-template-columns: 1fr 2fr; gap: 10px;">
+                        <div class="form-group" style="margin-bottom: 10px;">
+                            <label>Fecha</label>
+                            <input type="date" name="fecha_festivo" required>
+                        </div>
+                        <div class="form-group" style="margin-bottom: 10px;">
+                            <label>Descripción</label>
+                            <input type="text" name="descripcion_festivo" placeholder="Ej. Día del trabajo" required>
+                        </div>
+                    </div>
+                    <div class="check-row" style="margin-bottom: 10px; padding: 8px 10px;">
+                        <input type="checkbox" id="es_lft" name="es_oficial_lft" checked>
+                        <label for="es_lft">Es descanso obligatorio oficial según la LFT</label>
+                    </div>
+                    <button type="submit" class="btn btn-success">Agregar día festivo</button>
+                </form>
+
+                <div style="max-height: 380px; overflow-y: auto;">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Fecha</th>
+                                <th>Descripción</th>
+                                <th>Tipo</th>
+                                <th>Acción</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for f in festivos %}
+                            <tr>
+                                <td><strong>{{ f.fecha.strftime('%d/%m/%Y') }}</strong></td>
+                                <td>{{ f.descripcion }}</td>
+                                <td>{{ 'Oficial LFT' if f.es_oficial_lft else 'Empresa' }}</td>
+                                <td>
+                                    <form action="{{ url_for('main.eliminar_festivo', festivo_id=f.id) }}" method="POST" style="margin: 0;" onsubmit="return confirm('¿Eliminar este día festivo?');">
+                                        <button type="submit" class="btn" style="background: #dc3545; padding: 5px 10px; font-size: 11px;">Eliminar</button>
+                                    </form>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            {% for category, message in messages %}
+            Swal.fire({
+                toast: true,
+                position: 'top-end',
+                icon: "{{ 'error' if category == 'danger' else 'success' }}",
+                title: "{{ message }}",
+                showConfirmButton: false,
+                timer: 2500,
+                timerProgressBar: true
+            });
+            {% endfor %}
+        });
+    </script>
+    {% endif %}
+    {% endwith %}
+</body>
+</html>

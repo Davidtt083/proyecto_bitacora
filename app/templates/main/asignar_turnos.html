@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ title }}</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background-color: #f0f2f5; margin: 0; padding: 20px; color: #333; }
+        .container { background: white; padding: 25px; border-radius: 15px; box-shadow: 0 5px 25px rgba(0,0,0,0.08); max-width: 1200px; margin: auto; }
+        .header-admin { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }
+        .card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; margin-bottom: 25px; }
+        .grid-form { display: grid; grid-template-columns: 2fr 2fr 1.2fr 1fr; gap: 15px; align-items: end; }
+        .form-group { display: flex; flex-direction: column; }
+        label { font-weight: 600; font-size: 12.5px; margin-bottom: 5px; color: #475569; }
+        select, input { padding: 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; }
+        .btn { padding: 10px 16px; text-decoration: none; border-radius: 8px; font-weight: 600; border: none; cursor: pointer; display: inline-block; color: white; font-size: 13.5px; }
+        .btn-back { background: #343a40; }
+        .btn-primary { background: #007bff; }
+        table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+        th { background-color: #5a5a5a; color: white; padding: 12px; text-align: left; }
+        td { padding: 12px; border-bottom: 1px solid #f0f0f0; }
+        @media (max-width: 850px) { .grid-form { grid-template-columns: 1fr; } }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header-admin">
+            <div>
+                <h2 style="margin: 0;">Horarios rotativos y asignaciones</h2>
+                <p style="margin: 5px 0 0 0; color: #666; font-size: 14px;">Programa cambios de turno sin alterar el cálculo histórico de asistencias pasadas.</p>
+            </div>
+            <a href="{{ url_for('main.turnos_list') }}" class="btn btn-back">← Volver a turnos</a>
+        </div>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, message in messages %}
+            <div style="background: {{ '#f8d7da' if category == 'danger' else '#d4edda' }}; color: {{ '#721c24' if category == 'danger' else '#155724' }}; padding: 10px 14px; border-radius: 8px; margin-bottom: 15px;">
+                {{ message }}
+            </div>
+            {% endfor %}
+        {% endif %}
+        {% endwith %}
+
+        <div class="card">
+            <h3 style="margin-top: 0; font-size: 15px;">Programar o rotar turno de empleado</h3>
+            <form method="POST" class="grid-form">
+                <div class="form-group">
+                    <label>Empleado</label>
+                    <select name="user_id" required>
+                        <option value="">--- Selecciona un empleado ---</option>
+                        {% for emp in empleados %}
+                        <option value="{{ emp.id }}" {{ 'selected' if filtro_user_id == emp.id }}>{{ emp.nombre }} ({{ emp.empresa or '-' }})</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Turno a asignar</label>
+                    <select name="turno_id" required>
+                        <option value="">--- Selecciona un turno ---</option>
+                        {% for t in turnos %}
+                        <option value="{{ t.id }}">{{ t.nombre }} ({{ t.hora_entrada_oficial.strftime('%H:%M') }} - {{ t.hora_salida_oficial.strftime('%H:%M') }})</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Fecha de inicio</label>
+                    <input type="date" name="fecha_inicio" value="{{ hoy_str }}" required>
+                </div>
+                <button type="submit" class="btn btn-primary" style="height: 41px;">Programar turno</button>
+            </form>
+        </div>
+
+        <form method="GET" style="margin-bottom: 15px; display: flex; gap: 10px; align-items: center;">
+            <label style="margin: 0;">Filtrar historial por empleado:</label>
+            <select name="user_id" onchange="this.form.submit()" style="width: 300px;">
+                <option value="">Todos los empleados</option>
+                {% for emp in empleados %}
+                <option value="{{ emp.id }}" {{ 'selected' if filtro_user_id == emp.id }}>{{ emp.nombre }}</option>
+                {% endfor %}
+            </select>
+        </form>
+
+        <table>
+            <thead>
+                <tr>
+                    <th>Empleado</th>
+                    <th>Turno</th>
+                    <th>Vigencia desde</th>
+                    <th>Vigencia hasta</th>
+                    <th>Estado</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for h in historial %}
+                <tr>
+                    <td><strong>{{ h.empleado.nombre }}</strong></td>
+                    <td>{{ h.turno.nombre }}</td>
+                    <td>{{ h.fecha_inicio.strftime('%d/%m/%Y') }}</td>
+                    <td>{{ h.fecha_fin.strftime('%d/%m/%Y') if h.fecha_fin else 'Vigente actual' }}</td>
+                    <td>
+                        {% if not h.fecha_fin %}
+                        <span style="color: #28a745; font-weight: bold;">● Activo</span>
+                        {% else %}
+                        <span style="color: #64748b;">Histórico</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+                {% if not historial %}
+                <tr><td colspan="5" style="text-align: center; padding: 30px; color: #888;">No hay asignaciones registradas aún.</td></tr>
+                {% endif %}
+            </tbody>
+        </table>
+    </div>
+</body>
+</html>

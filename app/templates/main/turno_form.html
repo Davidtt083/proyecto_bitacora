@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ title }}</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background-color: #f8fafc; margin: 0; padding: 30px 20px; color: #1e293b; }
+        .container { max-width: 900px; margin: auto; background: white; padding: 30px; border-radius: 14px; border: 1px solid #e2e8f0; box-shadow: 0 4px 18px rgba(0,0,0,0.04); }
+        .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; border-bottom: 2px solid #f1f5f9; padding-bottom: 12px; }
+        .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 20px; }
+        .full { grid-column: span 2; }
+        .form-group { display: flex; flex-direction: column; }
+        label { font-weight: 600; font-size: 13px; margin-bottom: 6px; color: #475569; }
+        input, select { padding: 10px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 14px; box-sizing: border-box; }
+        .readonly-calc { background-color: #f1f5f9; color: #0f172a; font-weight: 700; cursor: not-allowed; }
+        .dias-grid { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
+        .dia-pill { display: flex; align-items: center; gap: 6px; background: #f8fafc; border: 1px solid #cbd5e1; padding: 8px 12px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600; }
+        .btn { padding: 12px 20px; border-radius: 8px; border: none; font-weight: bold; cursor: pointer; text-decoration: none; display: inline-block; font-size: 14px; }
+        .btn-save { background: #007bff; color: white; width: 100%; }
+        .btn-save:disabled { background: #94a3b8; cursor: not-allowed; }
+        .btn-back { background: #6c757d; color: white; }
+        .info-lft { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; padding: 12px; border-radius: 8px; font-size: 13px; margin-bottom: 20px; }
+        .validacion-msg { font-size: 12.5px; font-weight: 600; margin-top: 6px; padding: 8px 10px; border-radius: 6px; }
+        .msg-ok { background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; }
+        .msg-err { background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
+        @media (max-width: 700px) { .form-grid { grid-template-columns: 1fr; } .full { grid-column: span 1; } }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h2 style="margin: 0;">{{ title }}</h2>
+            <a href="{{ url_for('main.turnos_list') }}" class="btn btn-back">← Volver a turnos</a>
+        </div>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, message in messages %}
+            <div style="background: #f8d7da; color: #721c24; padding: 12px; border-radius: 8px; margin-bottom: 15px; font-size: 13.5px;">
+                {{ message }}
+            </div>
+            {% endfor %}
+        {% endif %}
+        {% endwith %}
+
+        <div class="info-lft">
+            <strong>Límites legales Art. 61 LFT:</strong> jornada diurna máximo <strong>8 h</strong>, jornada nocturna máximo <strong>7 h</strong> y jornada mixta máximo <strong>7.5 h</strong>. El cálculo de horas efectivas se realiza automáticamente y bloquea cualquier horario que exceda la ley.
+        </div>
+
+        {% set dias_actuales = turno.dias_laborales.split(',') if turno and turno.dias_laborales else ['1','2','3','4','5'] %}
+        {% set comida_val = minutos_comida if minutos_comida is defined else 60 %}
+        <form method="POST" id="turnoForm">
+            <div class="form-grid">
+                <div class="form-group full">
+                    <label>Nombre del turno</label>
+                    <input type="text" name="nombre" required value="{{ turno.nombre if turno else '' }}" placeholder="Ej. Diurno oficina (09:00 - 18:00)">
+                </div>
+
+                <div class="form-group">
+                    <label>Tipo de jornada (LFT)</label>
+                    <select name="tipo_jornada" id="tipo_jornada" onchange="recalcularJornada()">
+                        <option value="diurna" {{ 'selected' if not turno or turno.tipo_jornada == 'diurna' }}>Diurna (máx. 8 horas)</option>
+                        <option value="nocturna" {{ 'selected' if turno and turno.tipo_jornada == 'nocturna' }}>Nocturna (máx. 7 horas)</option>
+                        <option value="mixta" {{ 'selected' if turno and turno.tipo_jornada == 'mixta' }}>Mixta (máx. 7.5 horas)</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label>Tipo de horario</label>
+                    <select name="tipo_horario">
+                        <option value="fijo" {{ 'selected' if not turno or turno.tipo_horario == 'fijo' }}>Fijo</option>
+                        <option value="flexible" {{ 'selected' if turno and turno.tipo_horario == 'flexible' }}>Flexible</option>
+                        <option value="rotativo" {{ 'selected' if turno and turno.tipo_horario == 'rotativo' }}>Rotativo</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label>Hora oficial de entrada</label>
+                    <input type="time" id="hora_entrada" name="hora_entrada_oficial" required value="{{ turno.hora_entrada_oficial.strftime('%H:%M') if turno else '09:00' }}" oninput="recalcularJornada()">
+                </div>
+
+                <div class="form-group">
+                    <label>Hora oficial de salida</label>
+                    <input type="time" id="hora_salida" name="hora_salida_oficial" required value="{{ turno.hora_salida_oficial.strftime('%H:%M') if turno else '18:00' }}" oninput="recalcularJornada()">
+                </div>
+
+                <div class="form-group">
+                    <label>Tiempo de comida o descanso (no laborado)</label>
+                    <select name="minutos_comida" id="minutos_comida" onchange="recalcularJornada()">
+                        <option value="0" {{ 'selected' if comida_val == 0 }}>0 minutos (jornada continua)</option>
+                        <option value="30" {{ 'selected' if comida_val == 30 }}>30 minutos</option>
+                        <option value="60" {{ 'selected' if comida_val == 60 }}>60 minutos (1 hora)</option>
+                        <option value="90" {{ 'selected' if comida_val == 90 }}>90 minutos (1.5 horas)</option>
+                        <option value="120" {{ 'selected' if comida_val == 120 }}>120 minutos (2 horas)</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label>Horas esperadas de jornada efectiva (automático)</label>
+                    <input type="text" id="horas_esperadas" name="horas_jornada_esperadas" class="readonly-calc" readonly value="{{ turno.horas_jornada_esperadas if turno else '8.0' }}">
+                </div>
+
+                <div class="form-group full" id="caja_validacion" style="margin-top: -6px;">
+                    <div id="validacion_msg" class="validacion-msg msg-ok"></div>
+                </div>
+
+                <div class="form-group">
+                    <label>Minutos de tolerancia (a tiempo)</label>
+                    <input type="number" min="0" name="minutos_tolerancia" required value="{{ turno.minutos_tolerancia if turno else '10' }}">
+                </div>
+
+                <div class="form-group">
+                    <label>Límite retardo menor (minutos)</label>
+                    <input type="number" min="0" name="minutos_retardo_menor" required value="{{ turno.minutos_retardo_menor if turno else '20' }}">
+                </div>
+
+                <div class="form-group">
+                    <label>Límite retardo mayor (minutos)</label>
+                    <input type="number" min="0" name="minutos_retardo_mayor" required value="{{ turno.minutos_retardo_mayor if turno else '30' }}">
+                </div>
+
+                <div class="form-group">
+                    <label>Límite para bloqueo automático y falta (minutos)</label>
+                    <input type="number" min="0" name="minutos_bloqueo_falta" required value="{{ turno.minutos_bloqueo_falta if turno else '30' }}">
+                </div>
+
+                <div class="form-group full">
+                    <label>Días laborales del turno</label>
+                    <div class="dias-grid">
+                        {% set nombres_dias = [('1','Lunes'), ('2','Martes'), ('3','Miércoles'), ('4','Jueves'), ('5','Viernes'), ('6','Sábado'), ('7','Domingo')] %}
+                        {% for num, nom in nombres_dias %}
+                        <label class="dia-pill">
+                            <input type="checkbox" name="dias_laborales" value="{{ num }}" {{ 'checked' if num in dias_actuales }}>
+                            {{ nom }}
+                        </label>
+                        {% endfor %}
+                    </div>
+                </div>
+
+                <div class="full" style="margin-top: 10px;">
+                    <button type="submit" id="btnGuardarTurno" class="btn btn-save">Guardar turno</button>
+                </div>
+            </div>
+        </form>
+    </div>
+
+    <script>
+        function recalcularJornada() {
+            const tipo = document.getElementById('tipo_jornada').value;
+            const entStr = document.getElementById('hora_entrada').value;
+            const salStr = document.getElementById('hora_salida').value;
+            const comidaMin = parseInt(document.getElementById('minutos_comida').value || '0', 10);
+            const horasInput = document.getElementById('horas_esperadas');
+            const msgEl = document.getElementById('validacion_msg');
+            const btn = document.getElementById('btnGuardarTurno');
+
+            const limites = { 'diurna': 8.0, 'nocturna': 7.0, 'mixta': 7.5 };
+            const maxLegal = limites[tipo] || 8.0;
+
+            if (!entStr || !salStr) {
+                horasInput.value = '0';
+                msgEl.className = 'validacion-msg msg-err';
+                msgEl.textContent = 'Selecciona la hora de entrada y salida.';
+                btn.disabled = true;
+                return;
+            }
+
+            const [eh, em] = entStr.split(':').map(Number);
+            const [sh, sm] = salStr.split(':').map(Number);
+            const entMin = eh * 60 + em;
+            const salMin = sh * 60 + sm;
+
+            let diffMin = salMin - entMin;
+            if (diffMin <= 0) {
+                diffMin += 24 * 60; // Turnos nocturnos que cruzan medianoche
+            }
+
+            const efectivosMin = diffMin - comidaMin;
+            const horasEfectivas = Math.round((efectivosMin / 60) * 100) / 100;
+            horasInput.value = horasEfectivas;
+
+            if (efectivosMin <= 0) {
+                msgEl.className = 'validacion-msg msg-err';
+                msgEl.textContent = '✖ El tiempo de comida no puede ser mayor o igual a la duración total del horario.';
+                btn.disabled = true;
+            } else if (horasEfectivas > maxLegal) {
+                msgEl.className = 'validacion-msg msg-err';
+                msgEl.textContent = `✖ Bloqueado: ${horasEfectivas} h rebasa el máximo legal de ${maxLegal} h para jornada ${tipo} (Art. 61 LFT).`;
+                btn.disabled = true;
+            } else {
+                msgEl.className = 'validacion-msg msg-ok';
+                msgEl.textContent = `✔ Jornada válida: ${horasEfectivas} h efectivas (límite legal ${tipo}: ${maxLegal} h).`;
+                btn.disabled = false;
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', recalcularJornada);
+    </script>
+</body>
+</html>
