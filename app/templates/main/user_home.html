@@ -6,172 +6,87 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ title }}</title>
     <style>
-        body {
-            font-family: 'Segoe UI', Roboto, sans-serif;
-            background-color: #f8f9fa;
-            color: #111;
-            margin: 0;
-            padding: 50px 20px;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-        }
-
-        .header-container {
-            max-width: 900px;
-            width: 100%;
-            margin-bottom: 40px;
-        }
-
-        .header-container h1 {
-            margin: 0 0 8px 0;
-            font-size: 2.2rem;
-            color: #1a1a1a;
-        }
-
-        .header-container p {
-            margin: 0;
-            color: #666;
-            font-size: 1.1rem;
-        }
-
-        .cards-container {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 25px;
-            max-width: 900px;
-            width: 100%;
-        }
-
+        body { font-family: 'Segoe UI', Roboto, sans-serif; background-color: #f8f9fa; color: #111; margin: 0; padding: 50px 20px; display: flex; flex-direction: column; align-items: center; }
+        .header-container { max-width: 960px; width: 100%; margin-bottom: 35px; }
+        .header-container h1 { margin: 0 0 8px 0; font-size: 2.2rem; color: #1a1a1a; }
+        .header-container p { margin: 0; color: #666; font-size: 1.05rem; }
+        .cards-container { display: grid; grid-template-columns: repeat(2, 1fr); gap: 22px; max-width: 960px; width: 100%; }
         .card {
-            background: white;
-            border: 1px solid #e5e7eb;
-            border-radius: 12px;
-            padding: 50px 30px;
-            text-align: center;
-            text-decoration: none;
-            color: #333;
-            transition: all 0.3s ease;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.02);
+            background: white; border: 1px solid #e5e7eb; border-radius: 12px; padding: 38px 25px; text-align: center;
+            text-decoration: none; color: #333; transition: all 0.3s ease; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.02);
         }
-
-        .card:hover {
-            transform: translateY(-5px);
-            box-shadow: 0 15px 30px rgba(0, 0, 0, 0.08);
-            border-color: #d1d5db;
-        }
-
-        .icon-box {
-            background: #edf2fa;
-            width: 65px;
-            height: 65px;
-            border-radius: 16px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            margin-bottom: 25px;
-        }
-
-        .icon-box svg {
-            width: 32px;
-            height: 32px;
-            fill: #0056b3;
-        }
-
-        .icon-box.gray {
-            background: #f3f4f6;
-        }
-
-        .icon-box.gray svg {
-            fill: #4b5563;
-        }
-
-        .card h3 {
-            margin: 0 0 10px 0;
-            font-size: 1.3rem;
-            color: #111;
-        }
-
-        .card p {
-            margin: 0;
-            color: #6b7280;
-            font-size: 0.95rem;
-            line-height: 1.5;
-        }
-
+        .card:hover { transform: translateY(-5px); box-shadow: 0 15px 30px rgba(0, 0, 0, 0.08); border-color: #d1d5db; }
+        .icon-box { background: #edf2fa; width: 62px; height: 62px; border-radius: 16px; display: flex; align-items: center; justify-content: center; margin-bottom: 20px; }
+        .icon-box svg { width: 30px; height: 30px; fill: #0056b3; }
+        .icon-box.green { background: #dcfce7; }
+        .icon-box.green svg { fill: #15803d; }
+        .icon-box.amber { background: #fef3c7; }
+        .icon-box.amber svg { fill: #b45309; }
+        .icon-box.gray { background: #f3f4f6; }
+        .icon-box.gray svg { fill: #4b5563; }
+        .card h3 { margin: 0 0 10px 0; font-size: 1.25rem; color: #111; }
+        .card p { margin: 0; color: #6b7280; font-size: 0.93rem; line-height: 1.5; }
         .btn-logout {
-            margin-top: 50px;
-            padding: 12px 25px;
-            background: white;
-            color: #dc3545;
-            border: 1px solid #dc3545;
-            text-decoration: none;
-            border-radius: 8px;
-            font-weight: 600;
-            transition: 0.3s;
+            margin-top: 45px; padding: 12px 25px; background: white; color: #dc3545; border: 1px solid #dc3545;
+            text-decoration: none; border-radius: 8px; font-weight: 600; transition: 0.3s;
         }
-
-        .btn-logout:hover {
-            background: #dc3545;
-            color: white;
-        }
-
-        @media (max-width: 768px) {
-            .cards-container {
-                grid-template-columns: 1fr;
-            }
-        }
+        .btn-logout:hover { background: #dc3545; color: white; }
+        @media (max-width: 768px) { .cards-container { grid-template-columns: 1fr; } }
     </style>
 </head>
 
 <body>
 
-
-
     <div class="header-container">
-        <!-- DISTINTIVO INSTITUCIONAL Y VERSIÓN -->
-        <div
-            style="display: inline-flex; align-items: center; gap: 8px; background: #e2e8f0; padding: 4px 12px; border-radius: 20px; margin-bottom: 15px;">
-            <span
-                style="font-size: 12px; font-weight: 700; color: #334155; text-transform: uppercase; letter-spacing: 0.5px;">Sistema
-                de Bitácoras</span>
-            <span
-                style="background: #0056b3; color: white; padding: 2px 8px; border-radius: 12px; font-size: 10px; font-weight: bold;">Versión
-                2.0</span>
+        <div style="display: inline-flex; align-items: center; gap: 8px; background: #e2e8f0; padding: 4px 12px; border-radius: 20px; margin-bottom: 15px;">
+            <span style="font-size: 12px; font-weight: 700; color: #334155; text-transform: uppercase; letter-spacing: 0.5px;">Sistema de bitácoras y asistencia</span>
+            <span style="background: #0056b3; color: white; padding: 2px 8px; border-radius: 12px; font-size: 10px; font-weight: bold;">Versión 3.0</span>
         </div>
 
         <h1>Hola {{ current_user.nombre.split()[0] }}, ¿qué deseas hacer hoy?</h1>
-        <p>Resumen rápido de tu actividad y accesos directos.</p>
+        <p>Resumen rápido de tu jornada laboral y accesos directos.</p>
     </div>
 
     <div class="cards-container">
-        <!-- TARJETA 1: CREAR BITÁCORA -->
+        <a href="{{ url_for('main.checador') }}" class="card">
+            <div class="icon-box green">
+                <svg viewBox="0 0 24 24">
+                    <path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z" />
+                </svg>
+            </div>
+            <h3>Checador de asistencia</h3>
+            <p>Registra tu hora exacta de entrada y salida diaria.</p>
+        </a>
+
+        <a href="{{ url_for('main.mi_asistencia') }}" class="card">
+            <div class="icon-box amber">
+                <svg viewBox="0 0 24 24">
+                    <path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11z" />
+                </svg>
+            </div>
+            <h3>Mi historial de asistencias</h3>
+            <p>Consulta tus registros de puntualidad, retardos y horas efectivas.</p>
+        </a>
+
         <a href="{{ url_for('main.nueva_bitacora') }}" class="card">
             <div class="icon-box">
-                <!-- Icono de documento -->
                 <svg viewBox="0 0 24 24">
-                    <path
-                        d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z" />
+                    <path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z" />
                 </svg>
             </div>
             <h3>Crear nueva bitácora</h3>
-            <p>Registra una nueva entrada en el sistema rápidamente.</p>
+            <p>Registra tus actividades diarias (requiere haber marcado entrada hoy).</p>
         </a>
 
-        <!-- TARJETA 2: VER MIS BITÁCORAS -->
         <a href="{{ url_for('main.mis_bitacoras') }}" class="card">
             <div class="icon-box gray">
-                <!-- Icono de bitácoras -->
                 <svg viewBox="0 0 24 24">
                     <path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z" />
                 </svg>
             </div>
             <h3>Ver mis bitácoras</h3>
-            <p>Accede al historial completo y administra tus registros.</p>
+            <p>Accede al historial completo y administra tus reportes.</p>
         </a>
     </div>
 

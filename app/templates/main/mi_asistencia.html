@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ title }}</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #f8f9fa; margin: 0; padding: 20px; color: #1e293b; }
+        .container { max-width: 1200px; margin: auto; background: white; padding: 28px; border-radius: 14px; box-shadow: 0 4px 16px rgba(0,0,0,0.06); }
+        .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #e2e8f0; padding-bottom: 14px; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }
+        .btn { padding: 10px 16px; border-radius: 8px; text-decoration: none; font-weight: 600; border: none; cursor: pointer; display: inline-block; font-size: 13.5px; color: white; }
+        .btn-back { background: #343a40; }
+        .btn-check { background: #16a34a; }
+        .summary-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 20px; }
+        .sum-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; text-align: center; }
+        .sum-num { font-size: 1.7rem; font-weight: 800; color: #0f172a; }
+        .sum-lbl { font-size: 12px; color: #64748b; margin-top: 4px; }
+        .filters { background: #f8fafc; padding: 14px; border-radius: 10px; border: 1px solid #e2e8f0; margin-bottom: 20px; display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+        input[type="date"] { padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13.5px; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        th { background: #5a5a5a; color: white; padding: 11px; text-align: left; }
+        td { padding: 11px; border-bottom: 1px solid #f1f5f9; }
+        .badge { padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: 700; display: inline-block; }
+        .b-ok { background: #dcfce7; color: #166534; }
+        .b-warn { background: #fef3c7; color: #92400e; }
+        .b-err { background: #fee2e2; color: #991b1b; }
+        @media (max-width: 800px) { .summary-grid { grid-template-columns: repeat(2, 1fr); } }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <div>
+                <h2 style="margin: 0;">Mi historial de asistencias</h2>
+                <p style="margin: 4px 0 0 0; color: #64748b; font-size: 14px;">{{ current_user.nombre }} · Zona horaria: {{ zona_horaria }}</p>
+            </div>
+            <div style="display: flex; gap: 10px;">
+                <a href="{{ url_for('main.checador') }}" class="btn btn-check">Ir al checador</a>
+                <a href="{{ url_for('main.index') }}" class="btn btn-back">← Volver al inicio</a>
+            </div>
+        </div>
+
+        <div class="summary-grid">
+            <div class="sum-card"><div class="sum-num" style="color: #16a34a;">{{ resumen.a_tiempo }}</div><div class="sum-lbl">A tiempo</div></div>
+            <div class="sum-card"><div class="sum-num" style="color: #d97706;">{{ resumen.retardo_menor }}</div><div class="sum-lbl">Retardos menores</div></div>
+            <div class="sum-card"><div class="sum-num" style="color: #ea580c;">{{ resumen.retardo_mayor }}</div><div class="sum-lbl">Retardos mayores</div></div>
+            <div class="sum-card"><div class="sum-num" style="color: #dc2626;">{{ resumen.faltas }}</div><div class="sum-lbl">Faltas</div></div>
+            <div class="sum-card"><div class="sum-num" style="color: #0056b3;">{{ resumen.horas_efectivas }} h</div><div class="sum-lbl">Horas efectivas</div></div>
+        </div>
+
+        <form method="GET" class="filters">
+            <div>
+                <label style="display: block; font-size: 11px; font-weight: 700; color: #475569; margin-bottom: 4px;">Desde</label>
+                <input type="date" name="fecha_inicio" value="{{ fecha_inicio }}">
+            </div>
+            <div>
+                <label style="display: block; font-size: 11px; font-weight: 700; color: #475569; margin-bottom: 4px;">Hasta</label>
+                <input type="date" name="fecha_fin" value="{{ fecha_fin }}">
+            </div>
+            <button type="submit" class="btn" style="background: #5a5a5a;">Filtrar</button>
+        </form>
+
+        <table>
+            <thead>
+                <tr>
+                    <th>Fecha laboral</th>
+                    <th>Turno</th>
+                    <th>Entrada</th>
+                    <th>Salida</th>
+                    <th>Estatus entrada</th>
+                    <th>Estatus salida</th>
+                    <th>Retardo</th>
+                    <th>Tiempo efectivo</th>
+                    <th>Faltante</th>
+                    <th>Modalidad / ubicación</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in registros %}
+                <tr>
+                    <td><strong>{{ r.fecha_laboral.strftime('%d/%m/%Y') }}</strong></td>
+                    <td>{{ r.turno.nombre if r.turno else '-' }}</td>
+                    <td>{{ r.entrada_local.strftime('%H:%M:%S') if r.entrada_local else '-' }}</td>
+                    <td>{{ r.salida_local.strftime('%H:%M:%S') if r.salida_local else '-' }}</td>
+                    <td>
+                        <span class="badge {% if r.estatus_entrada == 'A tiempo' %}b-ok{% elif 'Retardo' in r.estatus_entrada %}b-warn{% else %}b-err{% endif %}">
+                            {{ r.estatus_entrada }}
+                        </span>
+                    </td>
+                    <td>{{ r.estatus_salida or 'Pendiente' }}</td>
+                    <td>{{ r.minutos_retardo }} min</td>
+                    <td>{{ (r.minutos_tiempo_efectivo / 60)|round(2) }} h</td>
+                    <td>{{ r.minutos_faltantes }} min</td>
+                    <td style="font-size: 12px;">
+                        {% if r.lat_entrada and r.lng_entrada %}
+                            <a href="https://maps.google.com/?q={{ r.lat_entrada }},{{ r.lng_entrada }}" target="_blank" style="color: #0056b3;">Ver mapa</a>
+                        {% elif r.modalidad_dia and 'sin_ubicacion' in r.modalidad_dia %}
+                            <span style="color: #b45309;">Sin ubicación verificada</span>
+                        {% else %}
+                            {{ (r.modalidad_dia or 'presencial')|replace('_', ' ')|capitalize }}
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+                {% if not registros %}
+                <tr><td colspan="10" style="text-align: center; padding: 30px; color: #64748b;">No hay registros en este periodo.</td></tr>
+                {% endif %}
+            </tbody>
+        </table>
+    </div>
+</body>
+</html>

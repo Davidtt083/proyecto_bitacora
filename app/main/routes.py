@@ -8,8 +8,8 @@ from sqlalchemy import func, or_
 from app import db
 from app.main import bp
 from app.main.forms import BitacoraForm, EditUserAdminForm, EditReportAdminForm
-from app.models import Bitacora, User, Turno, AsignacionTurno
-from app.utils import registrar_auditoria, ahora_local
+from app.models import Bitacora, User, Turno, AsignacionTurno, Asistencia
+from app.utils import registrar_auditoria, ahora_local, obtener_ip_cliente
 
 
 def _es_admin_o_rh():
@@ -61,7 +61,30 @@ def nueva_bitacora():
 
         if dias_duplicados:
             flash(f'Ya tienes una actividad registrada con fecha: {dia_nuevo}. Selecciona otro día.', 'error')
-            return render_template('main/index.html', title='Nueva Bitácora', form=form)
+            return render_template('main/index.html', title='Nueva bitácora', form=form)
+
+        # Validar asistencia del día de hoy y vincular asistencia_id si existe
+        asistencia_id_vincular = None
+        hoy_local = ahora_local(current_user.zona_horaria).date()
+        try:
+            fecha_actividad = datetime.strptime(dia_nuevo, '%d/%m/%Y').date()
+            asistencia_dia = Asistencia.query.filter_by(
+                user_id=current_user.id,
+                fecha_laboral=fecha_actividad
+            ).first()
+
+            if fecha_actividad == hoy_local and current_user.rol in ('usuario', 'jefe'):
+                if not asistencia_dia or not asistencia_dia.hora_entrada_utc:
+                    flash(
+                        'Para registrar la bitácora de hoy, primero debes marcar tu entrada en el checador de asistencia.',
+                        'sin_entrada'
+                    )
+                    return render_template('main/index.html', title='Nueva bitácora', form=form)
+
+            if asistencia_dia:
+                asistencia_id_vincular = asistencia_dia.id
+        except ValueError:
+            pass
 
         reporte = Bitacora(
             nombre_completo=form.nombre_completo.data,
@@ -77,6 +100,8 @@ def nueva_bitacora():
             entregable_generado=form.entregable_generado.data,
             medio_entregable=form.medio_entregable.data,
             incidencias=form.incidencias.data,
+            asistencia_id=asistencia_id_vincular,
+            ip_registro=obtener_ip_cliente(),
             autor=current_user
         )
         db.session.add(reporte)
@@ -84,7 +109,7 @@ def nueva_bitacora():
         flash('¡Tu reporte de bitácora ha sido guardado exitosamente!', 'guardado')
         return redirect(url_for('main.nueva_bitacora'))
 
-    return render_template('main/index.html', title='Nueva Bitácora', form=form)
+    return render_template('main/index.html', title='Nueva bitácora', form=form)
 
 
 # --- RUTA: VER MIS BITÁCORAS ---
@@ -120,7 +145,7 @@ def mis_bitacoras():
         r.periodo_visual = obtener_rango_semanal(r.periodo_semanal)
 
     return render_template('main/mis_bitacoras.html',
-                           title='Mis Bitácoras',
+                           title='Mis bitácoras',
                            reportes=reportes,
                            fecha_inicio=fecha_inicio,
                            fecha_fin=fecha_fin)
@@ -192,7 +217,7 @@ def obtener_rango_semanal(cadena_fechas):
 def admin_home():
     if not _es_admin_o_rh():
         return redirect(url_for('main.index'))
-    return render_template('main/admin_home.html', title='Inicio Admin / RH')
+    return render_template('main/admin_home.html', title='Inicio admin / RH')
 
 
 @bp.route('/admin/dashboard')
@@ -274,7 +299,7 @@ def admin_dashboard():
         reportes = []
 
     return render_template('main/admin_dashboard.html',
-                           title='Panel Admin',
+                           title='Panel administrativo',
                            reportes=reportes,
                            search_query=search_query,
                            empresa_filter=empresa_filter,
@@ -306,11 +331,11 @@ def cliente_dashboard():
         reporte.periodo_visual = obtener_rango_semanal(reporte.periodo_semanal)
 
     return render_template('main/cliente_dashboard.html',
-                           title='Panel Cliente',
+                           title='Panel cliente',
                            reportes=reportes)
 
 
-# --- GESTIÓN DE USUARIOS (CON BÚSQUEDA, JEFES, TURNO Y BAJA LÓGICA) ---
+# --- GESTIÓN DE USUARIOS ---
 @bp.route('/admin/usuarios')
 @login_required
 def users_list():
@@ -339,14 +364,13 @@ def users_list():
 
     usuarios = query.order_by(User.nombre).all()
 
-    # Mapear turno vigente actual para mostrar en tabla
     turnos_activos = {}
     asignaciones = AsignacionTurno.query.filter(AsignacionTurno.fecha_fin.is_(None)).all()
     for a in asignaciones:
         turnos_activos[a.user_id] = a.turno.nombre if a.turno else '-'
 
     return render_template('main/users_list.html',
-                           title='Gestión de Usuarios',
+                           title='Gestión de usuarios',
                            usuarios=usuarios,
                            turnos_activos=turnos_activos,
                            search_query=search_query)
@@ -360,14 +384,12 @@ def edit_user(user_id):
 
     user = User.query.get_or_404(user_id)
 
-    # Protección: RH no puede modificar cuentas Administrador Maestro
     if current_user.rol == 'rh' and user.rol == 'admin':
-        flash('Solo un Administrador Maestro puede modificar cuentas de administrador.', 'danger')
+        flash('Solo un administrador maestro puede modificar cuentas de administrador.', 'danger')
         return redirect(url_for('main.users_list'))
 
     form = EditUserAdminForm()
 
-    # Cargar opciones dinámicas de jefes y turnos
     jefes = User.query.filter(
         User.activo == True,
         User.id != user.id,
@@ -385,13 +407,12 @@ def edit_user(user_id):
     if current_user.rol == 'rh':
         form.rol.choices = [c for c in form.rol.choices if c[0] != 'admin']
 
-    # Asegurar que si el usuario tenía una empresa legacy que no está en la lista, aparezca en choices
     if user.empresa and all(c[0] != user.empresa for c in form.empresa.choices):
         form.empresa.choices.append((user.empresa, user.empresa))
 
     asignacion_actual = AsignacionTurno.query.filter_by(
         user_id=user.id, fecha_fin=None
-    ).order_by(AsignacionTurno.fecha_inicio.desc()).first()
+    ).order_by(AsignacionTurno.fecha_inicio.desc(), AsignacionTurno.id.desc()).first()
 
     if form.validate_on_submit():
         if current_user.rol == 'rh' and form.rol.data == 'admin':
@@ -404,7 +425,7 @@ def edit_user(user_id):
         ).first()
         if otro_con_email:
             flash('Ese correo electrónico ya pertenece a otro usuario.', 'danger')
-            return render_template('main/edit_user.html', title='Editar Usuario', form=form, user=user)
+            return render_template('main/edit_user.html', title='Editar usuario', form=form, user=user)
 
         datos_antes = {
             'nombre': user.nombre,
@@ -453,23 +474,25 @@ def edit_user(user_id):
         if form.password.data:
             user.set_password(form.password.data)
 
-        # Actualizar asignación de turno si cambió
         nuevo_turno_id = form.turno_id.data if form.turno_id.data and form.turno_id.data > 0 else None
         turno_anterior_id = asignacion_actual.turno_id if asignacion_actual else None
 
         if nuevo_turno_id != turno_anterior_id:
-            if asignacion_actual:
-                asignacion_actual.fecha_fin = hoy_local - timedelta(days=1) if asignacion_actual.fecha_inicio < hoy_local else hoy_local
-            if nuevo_turno_id:
-                nueva_asig = AsignacionTurno(
-                    user_id=user.id,
-                    turno_id=nuevo_turno_id,
-                    fecha_inicio=hoy_local,
-                    asignado_por_id=current_user.id
-                )
-                db.session.add(nueva_asig)
+            if asignacion_actual and asignacion_actual.fecha_inicio == hoy_local and nuevo_turno_id:
+                asignacion_actual.turno_id = nuevo_turno_id
+                asignacion_actual.asignado_por_id = current_user.id
+            else:
+                if asignacion_actual:
+                    asignacion_actual.fecha_fin = hoy_local - timedelta(days=1) if asignacion_actual.fecha_inicio < hoy_local else hoy_local
+                if nuevo_turno_id:
+                    nueva_asig = AsignacionTurno(
+                        user_id=user.id,
+                        turno_id=nuevo_turno_id,
+                        fecha_inicio=hoy_local,
+                        asignado_por_id=current_user.id
+                    )
+                    db.session.add(nueva_asig)
 
-        # Sincronizar campos básicos en bitácoras existentes
         for reporte in user.bitacoras:
             reporte.nombre_completo = user.nombre
             reporte.empresa = user.empresa
@@ -521,13 +544,12 @@ def edit_user(user_id):
         form.rol.data = user.rol
         form.status.data = '1' if user.activo else '0'
 
-    return render_template('main/edit_user.html', title='Editar Usuario', form=form, user=user)
+    return render_template('main/edit_user.html', title='Editar usuario', form=form, user=user)
 
 
 @bp.route('/admin/usuario/<int:user_id>/eliminar', methods=['POST'])
 @login_required
 def delete_user(user_id):
-    """Baja lógica obligatoria para cumplir retención legal LFT (1 año post-baja)."""
     if not _es_admin_o_rh():
         abort(403)
 
@@ -538,7 +560,7 @@ def delete_user(user_id):
         return redirect(url_for('main.users_list'))
 
     if current_user.rol == 'rh' and user.rol == 'admin':
-        flash('No tienes permiso para dar de baja a un Administrador Maestro.', 'danger')
+        flash('No tienes permiso para dar de baja a un administrador maestro.', 'danger')
         return redirect(url_for('main.users_list'))
 
     motivo_baja = request.form.get('motivo_baja', '').strip()
@@ -551,7 +573,6 @@ def delete_user(user_id):
     user.fecha_baja = hoy_local
     user.motivo_baja = motivo_baja
 
-    # Cerrar asignaciones de turno activas
     asignaciones_abiertas = AsignacionTurno.query.filter_by(user_id=user.id, fecha_fin=None).all()
     for a in asignaciones_abiertas:
         a.fecha_fin = hoy_local
@@ -695,7 +716,6 @@ def delete_report(report_id):
     return redirect(url_for('main.admin_dashboard'))
 
 
-# --- EXPORTAR INFORME MENSUAL / GENERAL PDF ---
 @bp.route('/admin/exportar_pdf')
 @login_required
 def export_pdf():
@@ -838,7 +858,6 @@ def export_pdf():
     return response
 
 
-# --- EXPORTAR TABLA DE BITÁCORAS PDF (HORIZONTAL) ---
 @bp.route('/admin/exportar_tabla_pdf')
 @login_required
 def export_table_pdf():
@@ -1005,7 +1024,6 @@ def export_table_pdf():
     return response
 
 
-# --- EDITAR FILA DE BITÁCORA COMO ADMIN/RH ---
 @bp.route('/admin/bitacora/<int:report_id>/editar', methods=['GET', 'POST'])
 @login_required
 def edit_report(report_id):
@@ -1058,10 +1076,9 @@ def edit_report(report_id):
         form.medio_entregable.data = reporte.medio_entregable
         form.incidencias.data = reporte.incidencias
 
-    return render_template('main/edit_report.html', title='Editar Fila', form=form, reporte=reporte)
+    return render_template('main/edit_report.html', title='Editar fila', form=form, reporte=reporte)
 
 
-# --- EDITAR MI BITÁCORA (USUARIO) ---
 @bp.route('/mis_bitacoras/<int:report_id>/editar', methods=['GET', 'POST'])
 @login_required
 def edit_my_report(report_id):
@@ -1090,7 +1107,7 @@ def edit_my_report(report_id):
 
         if dias_duplicados:
             flash(f'Ya tienes una actividad registrada con fecha: {dia_nuevo}. Selecciona otro día.', 'error')
-            return render_template('main/edit_my_report.html', title='Corregir Bitácora', form=form, reporte=reporte)
+            return render_template('main/edit_my_report.html', title='Corregir bitácora', form=form, reporte=reporte)
 
         reporte.periodo_semanal = form.periodo_semanal.data
         reporte.proyecto_actual = form.proyecto_actual.data
@@ -1120,4 +1137,4 @@ def edit_my_report(report_id):
         form.medio_entregable.data = reporte.medio_entregable
         form.incidencias.data = reporte.incidencias
 
-    return render_template('main/edit_my_report.html', title='Corregir Bitácora', form=form, reporte=reporte)
+    return render_template('main/edit_my_report.html', title='Corregir bitácora', form=form, reporte=reporte)

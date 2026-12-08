@@ -445,15 +445,20 @@
                 window.location.href = "{{ url_for('main.index') }}";
             });
 
-            {% elif category == 'error' %}
-            /* Alerta Gigante ROJA para Días Duplicados */
+            {% elif category == 'sin_entrada' %}
             Swal.fire({
-                title: '¡Fechas Duplicadas!',
+                title: 'Entrada pendiente',
                 text: '{{ message }}',
-                icon: 'error',
-                confirmButtonText: 'Entendido',
-                confirmButtonColor: '#dc3545',
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonText: 'Ir al checador',
+                cancelButtonText: 'Cerrar',
+                confirmButtonColor: '#16a34a',
                 backdrop: `rgba(0,0,0,0.6)`
+            }).then((result) => {
+                if (result.isConfirmed) {
+                    window.location.href = "{{ url_for('main.checador') }}";
+                }
             });
 
             {% else %}
