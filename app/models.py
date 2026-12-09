@@ -144,10 +144,10 @@ class Turno(db.Model):
     horas_jornada_esperadas = db.Column(db.Float, nullable=False, default=8.0)
 
     # Reglas de tolerancia y retardos (en minutos después de la entrada oficial)
-    minutos_tolerancia = db.Column(db.Integer, nullable=False, default=10)
-    minutos_retardo_menor = db.Column(db.Integer, nullable=False, default=20)
+    minutos_tolerancia = db.Column(db.Integer, nullable=False, default=15)
+    minutos_retardo_menor = db.Column(db.Integer, nullable=False, default=15)
     minutos_retardo_mayor = db.Column(db.Integer, nullable=False, default=30)
-    minutos_bloqueo_falta = db.Column(db.Integer, nullable=False, default=45)
+    minutos_bloqueo_falta = db.Column(db.Integer, nullable=False, default=30)
 
     # Días laborales: 1=Lun, 2=Mar, 3=Mié, 4=Jue, 5=Vie, 6=Sáb, 7=Dom
     dias_laborales = db.Column(db.String(20), nullable=False, default='1,2,3,4,5')
@@ -336,6 +336,22 @@ class DiaFestivo(db.Model):
     fecha = db.Column(db.Date, unique=True, nullable=False, index=True)
     descripcion = db.Column(db.String(150), nullable=False)
     es_oficial_lft = db.Column(db.Boolean, nullable=False, default=True)
+
+class AusenciaProgramada(db.Model):
+    """Vacaciones, incapacidades y permisos laborales registrados al colaborador."""
+    __tablename__ = 'ausencias_programadas'
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False, index=True)
+    tipo = db.Column(db.String(60), nullable=False)
+    fecha_inicio = db.Column(db.Date, nullable=False, index=True)
+    fecha_fin = db.Column(db.Date, nullable=False, index=True)
+    motivo = db.Column(db.Text, nullable=True)
+    registrado_por_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
+    created_at = db.Column(db.DateTime, default=_utc_now)
+
+    empleado = db.relationship('User', foreign_keys=[user_id], backref='ausencias_programadas')
+    registrador = db.relationship('User', foreign_keys=[registrado_por_id])
 
 
 @login_manager.user_loader

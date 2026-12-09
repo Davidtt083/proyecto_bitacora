@@ -11,7 +11,6 @@
         .btn { padding: 10px 18px; border-radius: 8px; text-decoration: none; font-weight: 600; border: none; cursor: pointer; display: inline-block; font-size: 14px; }
         .btn-back { background: #343a40; color: white; }
         .btn-history { background: #0056b3; color: white; }
-
         .clock-card {
             background: white; border-radius: 16px; padding: 30px; box-shadow: 0 6px 24px rgba(0,0,0,0.06);
             text-align: center; margin-bottom: 20px; border: 1px solid #e2e8f0;
@@ -19,34 +18,30 @@
         .clock-time { font-size: 3.1rem; font-weight: 800; color: #0f172a; letter-spacing: 1px; margin: 6px 0; }
         .clock-date { font-size: 1.05rem; color: #475569; margin-bottom: 8px; }
         .tz-pill { display: inline-block; background: #eff6ff; color: #1d4ed8; padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }
-
         .info-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin: 22px 0; text-align: left; }
         .info-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; }
         .info-label { font-size: 11.5px; color: #64748b; font-weight: 700; text-transform: uppercase; margin-bottom: 4px; }
         .info-val { font-size: 14.5px; font-weight: 700; color: #0f172a; }
-
         .privacy-box {
             background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 10px; padding: 15px;
             text-align: left; margin-bottom: 20px; font-size: 13px; color: #0c4a6e;
         }
         .privacy-check { display: flex; align-items: flex-start; gap: 10px; margin-top: 10px; font-weight: 600; cursor: pointer; }
         .privacy-check input { width: 18px; height: 18px; margin-top: 2px; cursor: pointer; }
-
         .btn-checar {
             padding: 16px 36px; font-size: 17px; font-weight: 800; border-radius: 12px;
-            border: none; cursor: pointer; color: white; width: 100%; max-width: 380px; transition: 0.2s;
+            border: none; cursor: pointer; color: white; width: 100%; max-width: 420px; transition: 0.2s;
         }
         .btn-entrada { background: #16a34a; }
         .btn-entrada:hover { background: #15803d; }
         .btn-salida { background: #dc2626; }
         .btn-salida:hover { background: #b91c1c; }
         .btn-checar:disabled { background: #94a3b8; cursor: not-allowed; }
-
         .alert { padding: 13px 16px; border-radius: 10px; margin-bottom: 16px; font-size: 14px; font-weight: 600; }
         .alert-success { background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; }
         .alert-danger { background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
         .alert-warning { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
-
+        .alert-info { background: #e0f2fe; color: #075985; border: 1px solid #bae6fd; }
         .table-card { background: white; border-radius: 14px; padding: 22px; box-shadow: 0 4px 16px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; }
         table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
         th { background: #5a5a5a; color: white; padding: 10px; text-align: left; }
@@ -81,20 +76,28 @@
         {% endif %}
         {% endwith %}
 
-        {% if olvido_salida_ayer %}
-        <div class="alert alert-warning">
-            Aviso: tienes una jornada de ayer sin registro de salida. Puedes marcar tu entrada de hoy normalmente, pero recuerda solicitar la justificación de tu salida pendiente.
+        {% if ausencia_hoy %}
+        <div class="alert alert-info">
+            Hoy cuentas con ausencia autorizada: <strong>{{ ausencia_hoy.tipo }}</strong>
+            (del {{ ausencia_hoy.fecha_inicio.strftime('%d/%m/%Y') }} al {{ ausencia_hoy.fecha_fin.strftime('%d/%m/%Y') }}).
+            No corresponde registrar asistencia.
         </div>
-        {% endif %}
+        {% else %}
+            {% if olvido_salida_ayer %}
+            <div class="alert alert-warning">
+                Aviso: tienes una jornada de ayer sin registro de salida. Puedes marcar tu entrada de hoy normalmente, pero recuerda solicitar la justificación correspondiente.
+            </div>
+            {% endif %}
 
-        {% if festivo_hoy %}
-        <div class="alert alert-warning">
-            Hoy es día festivo / inhábil: <strong>{{ festivo_hoy.descripcion }}</strong>.
-        </div>
-        {% elif turno_hoy and not es_dia_laboral_turno %}
-        <div class="alert alert-warning">
-            De acuerdo con tu turno actual, hoy corresponde a día de descanso.
-        </div>
+            {% if festivo_hoy %}
+            <div class="alert alert-warning">
+                Hoy es día festivo / inhábil: <strong>{{ festivo_hoy.descripcion }}</strong>.
+            </div>
+            {% elif turno_hoy and not es_dia_laboral_turno %}
+            <div class="alert alert-warning">
+                De acuerdo con tu turno actual, hoy corresponde a día de descanso.
+            </div>
+            {% endif %}
         {% endif %}
 
         <div class="clock-card">
@@ -131,13 +134,20 @@
                 <div class="info-box">
                     <div class="info-label">Estado de tu jornada hoy</div>
                     <div class="info-val">
-                        {% if not asistencia_activa %}
+                        {% if ausencia_hoy %}
+                            <span style="color: #0369a1;">{{ ausencia_hoy.tipo }} (sin registro requerido)</span>
+                        {% elif not asistencia_activa %}
                             Sin registro de entrada
                         {% elif asistencia_activa.requiere_desbloqueo %}
-                            <span style="color: #dc2626;">Bloqueado por retardo ({{ asistencia_activa.minutos_retardo }} min)</span>
+                            <span style="color: #dc2626;">Inasistencia — entrada bloqueada ({{ asistencia_activa.minutos_retardo }} min)</span>
                         {% elif asistencia_activa.hora_entrada_utc and not asistencia_activa.hora_salida_utc %}
-                            <span style="color: #16a34a;">En jornada · Entrada {{ entrada_hoy_local.strftime('%H:%M') }}</span><br>
-                            <small style="color: #64748b; font-weight: 500;">{{ asistencia_activa.estatus_entrada }}</small>
+                            {% if salida_inhabilitada_por_tiempo or asistencia_activa.estatus_salida == 'Inasistencia' %}
+                                <span style="color: #dc2626;">Inasistencia — salida fuera de tiempo</span><br>
+                                <small style="color: #64748b; font-weight: 500;">Entrada: {{ entrada_hoy_local.strftime('%H:%M') }} · Límite salida: {{ hora_limite_salida }}</small>
+                            {% else %}
+                                <span style="color: #16a34a;">En jornada · Entrada {{ entrada_hoy_local.strftime('%H:%M') }}</span><br>
+                                <small style="color: #64748b; font-weight: 500;">{{ asistencia_activa.estatus_entrada }}{% if hora_limite_salida %} · Salida límite {{ hora_limite_salida }}{% endif %}</small>
+                            {% endif %}
                         {% elif asistencia_activa.hora_salida_utc %}
                             <span style="color: #0056b3;">Jornada concluida ({{ entrada_hoy_local.strftime('%H:%M') }} - {{ salida_hoy_local.strftime('%H:%M') }})</span><br>
                             <small style="color: #64748b; font-weight: 500;">{{ asistencia_activa.estatus_salida }} · {{ (asistencia_activa.minutos_tiempo_efectivo / 60)|round(2) }} h efectivas</small>
@@ -151,7 +161,7 @@
                 <input type="hidden" name="longitud" id="longitud">
                 <input type="hidden" name="precision_geo" id="precision_geo">
 
-                {% if requiere_geo and not current_user.acepto_geolocalizacion %}
+                {% if not ausencia_hoy and requiere_geo and not current_user.acepto_geolocalizacion %}
                 <div class="privacy-box">
                     <strong>Aviso de privacidad y geolocalización (LFPDPPP):</strong>
                     Al trabajar bajo modalidad remota o en campo, el sistema registrará tus coordenadas únicamente en el instante en que presiones entrada o salida para comprobar tu jornada laboral.
@@ -162,20 +172,34 @@
                 </div>
                 {% endif %}
 
-                {% if not turno_hoy %}
+                {% if ausencia_hoy %}
+                    <button type="button" class="btn-checar" disabled>No aplica registro ({{ ausencia_hoy.tipo }})</button>
+                {% elif not turno_hoy %}
                     <button type="button" class="btn-checar" disabled>No puedes checar sin turno asignado</button>
                 {% elif asistencia_activa and asistencia_activa.requiere_desbloqueo %}
-                    <button type="button" class="btn-checar" disabled>Entrada bloqueada — solicita desbloqueo a tu jefe o RH</button>
+                    <button type="button" class="btn-checar" disabled>Inasistencia — entrada bloqueada (solicita autorización)</button>
                 {% elif not asistencia_activa or not asistencia_activa.hora_entrada_utc %}
-                    <input type="hidden" name="accion" id="accion_input" value="entrada">
-                    <button type="button" id="btnChecar" class="btn-checar btn-entrada" onclick="enviarChecada()">
-                        Registrar entrada
-                    </button>
+                    {% if not ventana_entrada_abierta %}
+                        <button type="button" class="btn-checar" disabled>
+                            Registro de entrada habilitado a partir de las {{ hora_apertura_entrada }}
+                        </button>
+                    {% else %}
+                        <input type="hidden" name="accion" id="accion_input" value="entrada">
+                        <button type="button" id="btnChecar" class="btn-checar btn-entrada" onclick="enviarChecada()">
+                            Registrar entrada
+                        </button>
+                    {% endif %}
                 {% elif not asistencia_activa.hora_salida_utc %}
-                    <input type="hidden" name="accion" id="accion_input" value="salida">
-                    <button type="button" id="btnChecar" class="btn-checar btn-salida" onclick="enviarChecada()">
-                        Registrar salida
-                    </button>
+                    {% if salida_inhabilitada_por_tiempo or asistencia_activa.estatus_salida == 'Inasistencia' %}
+                        <button type="button" class="btn-checar" disabled>
+                            Salida inhabilitada (excedió límite de 10 min) — estatus: Inasistencia
+                        </button>
+                    {% else %}
+                        <input type="hidden" name="accion" id="accion_input" value="salida">
+                        <button type="button" id="btnChecar" class="btn-checar btn-salida" onclick="enviarChecada()">
+                            Registrar salida
+                        </button>
+                    {% endif %}
                 {% else %}
                     <div style="color: #166534; font-weight: 700; font-size: 15px; padding: 10px;">
                         ✔ Tu asistencia de hoy ya quedó registrada por completo.
@@ -209,7 +233,17 @@
                                 {{ r.estatus_entrada }}
                             </span>
                         </td>
-                        <td>{{ r.estatus_salida or 'Pendiente' }}</td>
+                        <td>
+                            {% if r.estatus_salida == 'A tiempo' %}
+                            <span class="badge b-ok">A tiempo</span>
+                            {% elif r.estatus_salida == 'Salida anticipada' %}
+                            <span class="badge b-warn">Salida anticipada</span>
+                            {% elif r.estatus_salida == 'Inasistencia' %}
+                            <span class="badge b-err">Inasistencia</span>
+                            {% else %}
+                            {{ r.estatus_salida or 'Pendiente' }}
+                            {% endif %}
+                        </td>
                         <td>{{ (r.minutos_tiempo_efectivo / 60)|round(2) }} h</td>
                         <td style="font-size: 12px;">
                             {% if r.lat_entrada and r.lng_entrada %}
@@ -231,7 +265,6 @@
     </div>
 
     <script>
-        // Reloj en tiempo real sincronizado con la hora inicial del servidor en la zona del empleado
         const baseServidor = new Date("{{ ahora_iso }}");
         const inicioCliente = Date.now();
         const meses = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
@@ -281,7 +314,6 @@
                     form.submit();
                 },
                 function () {
-                    // Si rechaza o falla el GPS, enviamos igual para que el servidor aplique la política configurada
                     form.submit();
                 },
                 { enableHighAccuracy: true, timeout: 6000, maximumAge: 0 }

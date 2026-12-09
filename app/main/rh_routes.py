@@ -3,7 +3,10 @@ from flask import render_template, redirect, url_for, flash, request, abort
 from flask_login import login_required, current_user
 from app import db
 from app.main import bp
-from app.models import Turno, AsignacionTurno, PoliticaAsistencia, DiaFestivo, User
+from app.models import (
+    Turno, AsignacionTurno, Asistencia, PoliticaAsistencia,
+    DiaFestivo, AusenciaProgramada, User
+)
 from app.utils import registrar_auditoria, ahora_local, utc_now, utc_a_local
 
 
@@ -20,7 +23,6 @@ def _formatear_dias_laborales(cadena_dias):
 
 
 def _calcular_minutos_comida_desde_turno(turno):
-    """Deduce los minutos de comida de un turno ya guardado para preseleccionar en edición."""
     if not turno:
         return 60
     ent = turno.hora_entrada_oficial.hour * 60 + turno.hora_entrada_oficial.minute
@@ -29,8 +31,7 @@ def _calcular_minutos_comida_desde_turno(turno):
     if diff <= 0:
         diff += 24 * 60
     esperados_min = round(turno.horas_jornada_esperadas * 60)
-    comida = max(0, diff - esperados_min)
-    return comida
+    return max(0, diff - esperados_min)
 
 
 # ==============================================================================
@@ -69,9 +70,7 @@ def turno_form(turno_id=None):
 
         try:
             minutos_comida = int(request.form.get('minutos_comida', 0))
-            min_tolerancia = int(request.form.get('minutos_tolerancia', 10))
-            min_ret_menor = int(request.form.get('minutos_retardo_menor', 20))
-            min_ret_mayor = int(request.form.get('minutos_retardo_mayor', 30))
+            min_tolerancia = int(request.form.get('minutos_tolerancia', 15))
             min_bloqueo = int(request.form.get('minutos_bloqueo_falta', 30))
         except ValueError:
             flash('Verifica que los minutos ingresados sean números válidos.', 'danger')
@@ -146,11 +145,8 @@ def turno_form(turno_id=None):
                 minutos_comida=minutos_comida
             )
 
-        if not (0 <= min_tolerancia <= min_ret_menor <= min_ret_mayor <= min_bloqueo):
-            flash(
-                'Los minutos deben ir en orden ascendente: tolerancia <= retardo menor <= retardo mayor <= bloqueo por falta.',
-                'danger'
-            )
+        if min_tolerancia < 0 or min_bloqueo < min_tolerancia:
+            flash('Los minutos límite de inasistencia deben ser mayores o iguales a la tolerancia "A tiempo".', 'danger')
             return render_template(
                 'main/turno_form.html',
                 title='Configuración de turno',
@@ -176,8 +172,8 @@ def turno_form(turno_id=None):
             turno.hora_salida_oficial = hora_salida
             turno.horas_jornada_esperadas = horas_esperadas
             turno.minutos_tolerancia = min_tolerancia
-            turno.minutos_retardo_menor = min_ret_menor
-            turno.minutos_retardo_mayor = min_ret_mayor
+            turno.minutos_retardo_menor = min_tolerancia
+            turno.minutos_retardo_mayor = min_bloqueo
             turno.minutos_bloqueo_falta = min_bloqueo
             turno.dias_laborales = dias_cadena
 
@@ -199,8 +195,8 @@ def turno_form(turno_id=None):
                 hora_salida_oficial=hora_salida,
                 horas_jornada_esperadas=horas_esperadas,
                 minutos_tolerancia=min_tolerancia,
-                minutos_retardo_menor=min_ret_menor,
-                minutos_retardo_mayor=min_ret_mayor,
+                minutos_retardo_menor=min_tolerancia,
+                minutos_retardo_mayor=min_bloqueo,
                 minutos_bloqueo_falta=min_bloqueo,
                 dias_laborales=dias_cadena,
                 activo=True
@@ -252,8 +248,49 @@ def turno_toggle(turno_id):
     return redirect(url_for('main.turnos_list'))
 
 
+@bp.route('/admin/turnos/<int:turno_id>/eliminar', methods=['POST'])
+@login_required
+def turno_delete(turno_id):
+    if not _es_admin_o_rh():
+        abort(403)
+
+    turno = Turno.query.get_or_404(turno_id)
+
+    asignaciones_vigentes = AsignacionTurno.query.join(
+        User, AsignacionTurno.user_id == User.id
+    ).filter(
+        AsignacionTurno.turno_id == turno.id,
+        AsignacionTurno.fecha_fin.is_(None),
+        User.activo == True
+    ).count()
+
+    if asignaciones_vigentes > 0:
+        flash(
+            f'No se puede eliminar "{turno.nombre}" porque {asignaciones_vigentes} colaborador(es) activo(s) lo tienen asignado actualmente. Cámbiales el turno primero.',
+            'danger'
+        )
+        return redirect(url_for('main.turnos_list'))
+
+    Asistencia.query.filter_by(turno_id=turno.id).update({'turno_id': None})
+    AsignacionTurno.query.filter_by(turno_id=turno.id).delete()
+
+    nombre_eliminado = turno.nombre
+    registrar_auditoria(
+        tabla='turnos',
+        registro_id=turno.id,
+        accion='DELETE',
+        motivo='Eliminación de turno desde el catálogo de horarios',
+        antes={'nombre': nombre_eliminado, 'entrada': str(turno.hora_entrada_oficial), 'salida': str(turno.hora_salida_oficial)}
+    )
+    db.session.delete(turno)
+    db.session.commit()
+
+    flash(f'El turno "{nombre_eliminado}" ha sido eliminado.', 'success')
+    return redirect(url_for('main.turnos_list'))
+
+
 # ==============================================================================
-# 2. HORARIOS ROTATIVOS Y ASIGNACIÓN DE TURNOS
+# 2. HORARIOS ROTATIVOS, ASIGNACIÓN DE TURNOS Y AUSENCIAS PROGRAMADAS
 # ==============================================================================
 
 @bp.route('/admin/turnos/rotativos', methods=['GET', 'POST'])
@@ -269,81 +306,157 @@ def asignar_turnos():
     turnos = Turno.query.filter_by(activo=True).order_by(Turno.nombre).all()
 
     if request.method == 'POST':
-        user_id = request.form.get('user_id', type=int)
-        turno_id = request.form.get('turno_id', type=int)
-        fecha_inicio_str = request.form.get('fecha_inicio', '').strip()
+        accion_form = request.form.get('accion_form', 'asignar_turno')
 
-        if not user_id or not turno_id or not fecha_inicio_str:
-            flash('Selecciona un empleado, un turno y la fecha de inicio.', 'danger')
-            return redirect(url_for('main.asignar_turnos'))
+        if accion_form == 'registrar_ausencia':
+            user_id = request.form.get('user_id', type=int)
+            tipo_ausencia = request.form.get('tipo_ausencia', '').strip()
+            fecha_ini_str = request.form.get('fecha_inicio_ausencia', '').strip()
+            fecha_fin_str = request.form.get('fecha_fin_ausencia', '').strip()
+            motivo = request.form.get('motivo_ausencia', '').strip()
 
-        try:
-            fecha_inicio = datetime.strptime(fecha_inicio_str, '%Y-%m-%d').date()
-        except ValueError:
-            flash('La fecha ingresada no es válida.', 'danger')
-            return redirect(url_for('main.asignar_turnos'))
+            if not user_id or not tipo_ausencia or not fecha_ini_str or not fecha_fin_str:
+                flash('Completa el colaborador, concepto y rango de fechas de la ausencia.', 'danger')
+                return redirect(url_for('main.asignar_turnos'))
 
-        empleado = User.query.get_or_404(user_id)
-        turno = Turno.query.get_or_404(turno_id)
+            try:
+                f_ini = datetime.strptime(fecha_ini_str, '%Y-%m-%d').date()
+                f_fin = datetime.strptime(fecha_fin_str, '%Y-%m-%d').date()
+            except ValueError:
+                flash('Formato de fechas inválido en ausencia.', 'danger')
+                return redirect(url_for('main.asignar_turnos'))
 
-        abierta = AsignacionTurno.query.filter(
-            AsignacionTurno.user_id == empleado.id,
-            db.or_(AsignacionTurno.fecha_fin.is_(None), AsignacionTurno.fecha_fin >= fecha_inicio)
-        ).order_by(AsignacionTurno.fecha_inicio.desc()).first()
+            if f_fin < f_ini:
+                flash('La fecha final no puede ser anterior a la fecha inicial.', 'danger')
+                return redirect(url_for('main.asignar_turnos'))
 
-        if abierta and abierta.fecha_inicio == fecha_inicio:
-            antes = {'turno_id': abierta.turno_id}
-            abierta.turno_id = turno.id
-            abierta.asignado_por_id = current_user.id
-            registrar_auditoria(
-                tabla='asignacion_turnos',
-                registro_id=abierta.id,
-                accion='UPDATE',
-                motivo=f'Cambio de turno en fecha {fecha_inicio} para {empleado.nombre}',
-                antes=antes,
-                despues={'turno_id': turno.id}
-            )
-        else:
-            if abierta and abierta.fecha_inicio < fecha_inicio:
-                abierta.fecha_fin = fecha_inicio - timedelta(days=1)
-
-            nueva = AsignacionTurno(
+            empleado = User.query.get_or_404(user_id)
+            ausencia = AusenciaProgramada(
                 user_id=empleado.id,
-                turno_id=turno.id,
-                fecha_inicio=fecha_inicio,
-                asignado_por_id=current_user.id
+                tipo=tipo_ausencia,
+                fecha_inicio=f_ini,
+                fecha_fin=f_fin,
+                motivo=motivo or None,
+                registrado_por_id=current_user.id
             )
-            db.session.add(nueva)
+            db.session.add(ausencia)
             db.session.flush()
-            registrar_auditoria(
-                tabla='asignacion_turnos',
-                registro_id=nueva.id,
-                accion='CREATE',
-                motivo=f'Asignación/rotación de turno "{turno.nombre}" desde {fecha_inicio}',
-                despues={'user_id': empleado.id, 'turno_id': turno.id, 'fecha_inicio': str(fecha_inicio)}
-            )
 
-        db.session.commit()
-        flash(f'Turno "{turno.nombre}" asignado a {empleado.nombre} a partir del {fecha_inicio.strftime("%d/%m/%Y")}.', 'success')
-        return redirect(url_for('main.asignar_turnos', user_id=empleado.id))
+            registrar_auditoria(
+                tabla='ausencias_programadas',
+                registro_id=ausencia.id,
+                accion='CREATE',
+                motivo=f'Registro de ausencia ({tipo_ausencia}) para {empleado.nombre}',
+                despues={'tipo': tipo_ausencia, 'inicio': str(f_ini), 'fin': str(f_fin)}
+            )
+            db.session.commit()
+            flash(
+                f'Ausencia "{tipo_ausencia}" registrada para {empleado.nombre} del {f_ini.strftime("%d/%m/%Y")} al {f_fin.strftime("%d/%m/%Y")}.',
+                'success'
+            )
+            return redirect(url_for('main.asignar_turnos', user_id=empleado.id))
+
+        else:
+            user_id = request.form.get('user_id', type=int)
+            turno_id = request.form.get('turno_id', type=int)
+            fecha_inicio_str = request.form.get('fecha_inicio', '').strip()
+
+            if not user_id or not turno_id or not fecha_inicio_str:
+                flash('Selecciona un empleado, un turno y la fecha de inicio.', 'danger')
+                return redirect(url_for('main.asignar_turnos'))
+
+            try:
+                fecha_inicio = datetime.strptime(fecha_inicio_str, '%Y-%m-%d').date()
+            except ValueError:
+                flash('La fecha ingresada no es válida.', 'danger')
+                return redirect(url_for('main.asignar_turnos'))
+
+            empleado = User.query.get_or_404(user_id)
+            turno = Turno.query.get_or_404(turno_id)
+
+            abierta = AsignacionTurno.query.filter(
+                AsignacionTurno.user_id == empleado.id,
+                db.or_(AsignacionTurno.fecha_fin.is_(None), AsignacionTurno.fecha_fin >= fecha_inicio)
+            ).order_by(AsignacionTurno.fecha_inicio.desc(), AsignacionTurno.id.desc()).first()
+
+            if abierta and abierta.fecha_inicio == fecha_inicio:
+                antes = {'turno_id': abierta.turno_id}
+                abierta.turno_id = turno.id
+                abierta.asignado_por_id = current_user.id
+                registrar_auditoria(
+                    tabla='asignacion_turnos',
+                    registro_id=abierta.id,
+                    accion='UPDATE',
+                    motivo=f'Cambio de turno en fecha {fecha_inicio} para {empleado.nombre}',
+                    antes=antes,
+                    despues={'turno_id': turno.id}
+                )
+            else:
+                if abierta and abierta.fecha_inicio < fecha_inicio:
+                    abierta.fecha_fin = fecha_inicio - timedelta(days=1)
+
+                nueva = AsignacionTurno(
+                    user_id=empleado.id,
+                    turno_id=turno.id,
+                    fecha_inicio=fecha_inicio,
+                    asignado_por_id=current_user.id
+                )
+                db.session.add(nueva)
+                db.session.flush()
+                registrar_auditoria(
+                    tabla='asignacion_turnos',
+                    registro_id=nueva.id,
+                    accion='CREATE',
+                    motivo=f'Asignación/rotación de turno "{turno.nombre}" desde {fecha_inicio}',
+                    despues={'user_id': empleado.id, 'turno_id': turno.id, 'fecha_inicio': str(fecha_inicio)}
+                )
+
+            db.session.commit()
+            flash(f'Turno "{turno.nombre}" asignado a {empleado.nombre} a partir del {fecha_inicio.strftime("%d/%m/%Y")}.', 'success')
+            return redirect(url_for('main.asignar_turnos', user_id=empleado.id))
 
     filtro_user_id = request.args.get('user_id', type=int)
+
     query_hist = AsignacionTurno.query
+    query_aus = AusenciaProgramada.query
     if filtro_user_id:
         query_hist = query_hist.filter_by(user_id=filtro_user_id)
+        query_aus = query_aus.filter_by(user_id=filtro_user_id)
 
     historial = query_hist.order_by(AsignacionTurno.fecha_inicio.desc(), AsignacionTurno.id.desc()).limit(100).all()
+    ausencias = query_aus.order_by(AusenciaProgramada.fecha_inicio.desc()).limit(100).all()
     hoy_str = ahora_local().date().strftime('%Y-%m-%d')
 
     return render_template(
         'main/asignar_turnos.html',
-        title='Horarios rotativos y asignaciones',
+        title='Horarios rotativos, asignaciones y ausencias',
         empleados=empleados,
         turnos=turnos,
         historial=historial,
+        ausencias=ausencias,
         filtro_user_id=filtro_user_id,
         hoy_str=hoy_str
     )
+
+
+@bp.route('/admin/ausencias/<int:ausencia_id>/eliminar', methods=['POST'])
+@login_required
+def eliminar_ausencia(ausencia_id):
+    if not _es_admin_o_rh():
+        abort(403)
+
+    ausencia = AusenciaProgramada.query.get_or_404(ausencia_id)
+    registrar_auditoria(
+        tabla='ausencias_programadas',
+        registro_id=ausencia.id,
+        accion='DELETE',
+        motivo='Eliminación de ausencia programada',
+        antes={'user_id': ausencia.user_id, 'tipo': ausencia.tipo, 'inicio': str(ausencia.fecha_inicio)}
+    )
+    db.session.delete(ausencia)
+    db.session.commit()
+    flash('Ausencia programada eliminada.', 'success')
+    return redirect(url_for('main.asignar_turnos'))
 
 
 # ==============================================================================

@@ -6,12 +6,15 @@ from app import db
 from app.main import bp
 from app.models import (
     Asistencia, AsignacionTurno, PoliticaAsistencia,
-    DiaFestivo, AutorizacionHorasExtra
+    DiaFestivo, AusenciaProgramada, AutorizacionHorasExtra
 )
 from app.utils import (
     utc_now, utc_a_local, ahora_local,
     obtener_ip_cliente, registrar_auditoria
 )
+
+MINUTOS_ANTES_ENTRADA = 15
+MINUTOS_DESPUES_SALIDA_A_TIEMPO = 10
 
 
 def _obtener_turno_para_fecha(user_id, fecha):
@@ -21,6 +24,14 @@ def _obtener_turno_para_fecha(user_id, fecha):
         db.or_(AsignacionTurno.fecha_fin.is_(None), AsignacionTurno.fecha_fin >= fecha)
     ).order_by(AsignacionTurno.fecha_inicio.desc(), AsignacionTurno.id.desc()).first()
     return asig.turno if (asig and asig.turno) else None
+
+
+def _obtener_ausencia_para_fecha(user_id, fecha):
+    return AusenciaProgramada.query.filter(
+        AusenciaProgramada.user_id == user_id,
+        AusenciaProgramada.fecha_inicio <= fecha,
+        AusenciaProgramada.fecha_fin >= fecha
+    ).order_by(AusenciaProgramada.id.desc()).first()
 
 
 def _obtener_politica_general():
@@ -44,19 +55,23 @@ def _calcular_comida_turno(turno):
     return max(0, diff - esperados)
 
 
-def _buscar_asistencia_abierta(user, hoy_local, ahora_dt_local):
-    """
-    Busca si el empleado tiene una jornada abierta (entrada sin salida):
-    - De hoy mismo, o
-    - De ayer si su turno es nocturno (cruza medianoche).
-    """
+def _fechas_oficiales_turno(fecha_laboral, turno, tz):
+    dt_ent = datetime.combine(fecha_laboral, turno.hora_entrada_oficial, tzinfo=tz)
+    if turno.hora_salida_oficial <= turno.hora_entrada_oficial:
+        dt_sal = datetime.combine(fecha_laboral + timedelta(days=1), turno.hora_salida_oficial, tzinfo=tz)
+    else:
+        dt_sal = datetime.combine(fecha_laboral, turno.hora_salida_oficial, tzinfo=tz)
+    return dt_ent, dt_sal
+
+
+def _buscar_asistencia_abierta(user, hoy_local):
     asist_hoy = Asistencia.query.filter_by(user_id=user.id, fecha_laboral=hoy_local).first()
     if asist_hoy:
         return asist_hoy, False
 
     ayer = hoy_local - timedelta(days=1)
     asist_ayer = Asistencia.query.filter_by(user_id=user.id, fecha_laboral=ayer).first()
-    if asist_ayer and asist_ayer.hora_entrada_utc and not asist_ayer.hora_salida_utc:
+    if asist_ayer and asist_ayer.hora_entrada_utc and not asist_ayer.hora_salida_utc and asist_ayer.estatus_salida != 'Inasistencia':
         turno_ayer = asist_ayer.turno or _obtener_turno_para_fecha(user.id, ayer)
         if turno_ayer and turno_ayer.hora_salida_oficial <= turno_ayer.hora_entrada_oficial:
             return asist_ayer, False
@@ -66,7 +81,7 @@ def _buscar_asistencia_abierta(user, hoy_local, ahora_dt_local):
 
 
 # ==============================================================================
-# 1. CHECADOR DE ASISTENCIA (ENTRADA Y SALIDA)
+# 1. CHECADOR DE ASISTENCIA (ENTRADA, SALIDA Y AUSENCIAS)
 # ==============================================================================
 
 @bp.route('/asistencia/checador', methods=['GET', 'POST'])
@@ -81,11 +96,11 @@ def checador():
     hoy_local = ahora_dt.date()
 
     politica = _obtener_politica_general()
-    asistencia_activa, olvido_salida_ayer = _buscar_asistencia_abierta(current_user, hoy_local, ahora_dt)
+    ausencia_hoy = _obtener_ausencia_para_fecha(current_user.id, hoy_local)
+    asistencia_activa, olvido_salida_ayer = _buscar_asistencia_abierta(current_user, hoy_local)
 
     turno_vigente_hoy = _obtener_turno_para_fecha(current_user.id, hoy_local)
 
-    # Si hoy tenía un bloqueo/pendiente sin entrada y el admin ya le cambió el turno, sincronizar automáticamente
     if (
         asistencia_activa
         and asistencia_activa.fecha_laboral == hoy_local
@@ -112,8 +127,54 @@ def checador():
 
     requiere_geo = current_user.modalidad_trabajo in ('home_office', 'campo', 'hibrido')
 
+    ventana_entrada_abierta = True
+    hora_apertura_entrada = None
+    salida_inhabilitada_por_tiempo = False
+    hora_limite_salida = None
+
+    if turno_hoy and not ausencia_hoy:
+        ref_fecha = asistencia_activa.fecha_laboral if asistencia_activa else hoy_local
+        dt_ent_oficial, dt_sal_oficial = _fechas_oficiales_turno(ref_fecha, turno_hoy, tz)
+
+        if turno_hoy.tipo_horario != 'flexible' and (not asistencia_activa or not asistencia_activa.hora_entrada_utc):
+            dt_abre_entrada = dt_ent_oficial - timedelta(minutes=MINUTOS_ANTES_ENTRADA)
+            if ahora_dt < dt_abre_entrada:
+                ventana_entrada_abierta = False
+                hora_apertura_entrada = dt_abre_entrada.strftime('%H:%M')
+
+        if asistencia_activa and asistencia_activa.hora_entrada_utc and not asistencia_activa.hora_salida_utc:
+            if turno_hoy.tipo_horario != 'flexible':
+                auth_extra = AutorizacionHorasExtra.query.filter_by(
+                    user_id=current_user.id,
+                    fecha=asistencia_activa.fecha_laboral,
+                    estatus='Aprobada'
+                ).first()
+                extra_seg = int(auth_extra.horas_solicitadas * 3600) if auth_extra else 0
+                dt_limite_sal = dt_sal_oficial + timedelta(seconds=extra_seg + MINUTOS_DESPUES_SALIDA_A_TIEMPO * 60)
+                hora_limite_salida = dt_limite_sal.strftime('%H:%M')
+
+                if ahora_dt > dt_limite_sal:
+                    salida_inhabilitada_por_tiempo = True
+                    if asistencia_activa.estatus_salida != 'Inasistencia':
+                        asistencia_activa.estatus_salida = 'Inasistencia'
+                        registrar_auditoria(
+                            tabla='asistencias',
+                            registro_id=asistencia_activa.id,
+                            accion='UPDATE',
+                            motivo='Salida excedió los 10 minutos posteriores al término de jornada; asignada Inasistencia automática',
+                            despues={'estatus_salida': 'Inasistencia'}
+                        )
+                        db.session.commit()
+
     if request.method == 'POST':
         accion = request.form.get('accion', '')
+
+        if ausencia_hoy:
+            flash(
+                f'Tienes registrada una ausencia por "{ausencia_hoy.tipo}". No corresponde registrar asistencia hoy.',
+                'danger'
+            )
+            return redirect(url_for('main.checador'))
 
         if request.form.get('aceptar_privacidad') == '1' and not current_user.acepto_geolocalizacion:
             current_user.acepto_geolocalizacion = True
@@ -150,12 +211,16 @@ def checador():
         if sin_ubicacion:
             modalidad_reg = f'{modalidad_reg}|sin_ubicacion'
 
-        # ------------------------------------------------------------------
-        # REGISTRAR ENTRADA
-        # ------------------------------------------------------------------
         if accion == 'entrada':
             if not turno_hoy:
                 flash('No tienes un turno asignado. Solicita a RH o al administrador que te asignen un turno.', 'danger')
+                return redirect(url_for('main.checador'))
+
+            if not ventana_entrada_abierta:
+                flash(
+                    f'Aún es muy temprano. Puedes registrar entrada desde {MINUTOS_ANTES_ENTRADA} minutos antes ({hora_apertura_entrada}).',
+                    'warning'
+                )
                 return redirect(url_for('main.checador'))
 
             if asistencia_activa and asistencia_activa.hora_entrada_utc:
@@ -164,30 +229,26 @@ def checador():
 
             if asistencia_activa and asistencia_activa.requiere_desbloqueo:
                 flash(
-                    'Tu entrada de hoy está bloqueada por llegada fuera de límite. Solicita desbloqueo a tu jefe directo o RH.',
+                    'Tu entrada de hoy está marcada como Inasistencia y bloqueada por llegada fuera de límite. Solicita desbloqueo a tu jefe directo o RH.',
                     'danger'
                 )
                 return redirect(url_for('main.checador'))
 
-            dt_oficial = datetime.combine(hoy_local, turno_hoy.hora_entrada_oficial, tzinfo=tz)
+            dt_oficial, _ = _fechas_oficiales_turno(hoy_local, turno_hoy, tz)
             diff_segundos = (ahora_dt - dt_oficial).total_seconds()
-
             ya_desbloqueado = bool(asistencia_activa and asistencia_activa.desbloqueado_por_id)
+
+            tol_seg = turno_hoy.minutos_tolerancia * 60
+            lim_seg = turno_hoy.minutos_bloqueo_falta * 60
 
             if turno_hoy.tipo_horario == 'flexible':
                 estatus_ent = 'A tiempo'
                 min_retardo = 0
-            elif diff_segundos <= turno_hoy.minutos_tolerancia * 60:
+            elif diff_segundos <= tol_seg:
                 estatus_ent = 'A tiempo'
                 min_retardo = 0
-            elif diff_segundos <= turno_hoy.minutos_retardo_menor * 60:
-                estatus_ent = 'Retardo menor'
-                min_retardo = max(1, int((diff_segundos + 59) // 60))
-            elif diff_segundos <= turno_hoy.minutos_retardo_mayor * 60:
-                estatus_ent = 'Retardo mayor'
-                min_retardo = max(1, int((diff_segundos + 59) // 60))
-            elif diff_segundos <= turno_hoy.minutos_bloqueo_falta * 60:
-                estatus_ent = 'Retardo mayor'
+            elif diff_segundos <= lim_seg:
+                estatus_ent = 'Retardo'
                 min_retardo = max(1, int((diff_segundos + 59) // 60))
             else:
                 min_retardo = max(1, int((diff_segundos + 59) // 60))
@@ -201,7 +262,7 @@ def checador():
                         db.session.add(asistencia_activa)
 
                     asistencia_activa.turno_id = turno_hoy.id
-                    asistencia_activa.estatus_entrada = 'Falta por retardo'
+                    asistencia_activa.estatus_entrada = 'Inasistencia'
                     asistencia_activa.minutos_retardo = min_retardo
                     asistencia_activa.requiere_desbloqueo = True
                     asistencia_activa.ip_entrada = ip_actual
@@ -215,17 +276,17 @@ def checador():
                         tabla='asistencias',
                         registro_id=asistencia_activa.id,
                         accion='CREATE',
-                        motivo=f'Bloqueo automático por llegada tardía ({min_retardo} min)',
-                        despues={'estatus_entrada': 'Falta por retardo', 'requiere_desbloqueo': True}
+                        motivo=f'Inasistencia automática y bloqueo por llegada posterior al minuto {turno_hoy.minutos_bloqueo_falta} ({min_retardo} min)',
+                        despues={'estatus_entrada': 'Inasistencia', 'requiere_desbloqueo': True}
                     )
                     db.session.commit()
                     flash(
-                        f'Superaste el límite máximo de {turno_hoy.minutos_bloqueo_falta} minutos ({min_retardo} min tarde). Se registró falta y bloqueo; solicita autorización a tu jefe directo o RH.',
+                        f'Registro posterior al minuto {turno_hoy.minutos_bloqueo_falta} ({min_retardo} min). Se asignó estatus "Inasistencia" y se bloqueó la entrada; solicita autorización a tu jefe directo o RH.',
                         'danger'
                     )
                     return redirect(url_for('main.checador'))
                 else:
-                    estatus_ent = 'Retardo mayor'
+                    estatus_ent = 'Retardo'
 
             if not asistencia_activa:
                 asistencia_activa = Asistencia(
@@ -265,9 +326,6 @@ def checador():
             flash(f'Entrada registrada a las {ahora_dt.strftime("%H:%M:%S")} — Estatus: {estatus_ent}{aviso_geo}', 'success')
             return redirect(url_for('main.checador'))
 
-        # ------------------------------------------------------------------
-        # REGISTRAR SALIDA
-        # ------------------------------------------------------------------
         elif accion == 'salida':
             if not asistencia_activa or not asistencia_activa.hora_entrada_utc:
                 flash('Primero debes registrar tu entrada antes de registrar la salida.', 'danger')
@@ -275,6 +333,13 @@ def checador():
 
             if asistencia_activa.hora_salida_utc:
                 flash('Ya registraste tu salida para esta jornada.', 'warning')
+                return redirect(url_for('main.checador'))
+
+            if salida_inhabilitada_por_tiempo or asistencia_activa.estatus_salida == 'Inasistencia':
+                flash(
+                    f'Excediste los {MINUTOS_DESPUES_SALIDA_A_TIEMPO} minutos posteriores a tu hora de salida ({hora_limite_salida}). La salida quedó inhabilitada con estatus "Inasistencia".',
+                    'danger'
+                )
                 return redirect(url_for('main.checador'))
 
             salida_utc = utc_now()
@@ -294,20 +359,25 @@ def checador():
                 efectivo_min = total_min
 
             esperados_min = int(round(turno_ref.horas_jornada_esperadas * 60)) if turno_ref else 480
-
             asistencia_activa.minutos_trabajados_totales = total_min
             asistencia_activa.minutos_tiempo_efectivo = efectivo_min
 
-            if efectivo_min < esperados_min:
+            if turno_ref and turno_ref.tipo_horario == 'flexible':
+                cumplio_jornada = efectivo_min >= esperados_min
+            else:
+                _, dt_sal_oficial = _fechas_oficiales_turno(asistencia_activa.fecha_laboral, turno_ref, tz)
+                cumplio_jornada = ahora_dt >= dt_sal_oficial
+
+            if not cumplio_jornada:
                 asistencia_activa.estatus_salida = 'Salida anticipada'
-                asistencia_activa.minutos_faltantes = esperados_min - efectivo_min
+                asistencia_activa.minutos_faltantes = max(0, esperados_min - efectivo_min)
                 asistencia_activa.minutos_extra_autorizados = 0
                 asistencia_activa.minutos_permanencia_no_autorizada = 0
             else:
-                asistencia_activa.estatus_salida = 'Completa'
+                asistencia_activa.estatus_salida = 'A tiempo'
                 asistencia_activa.minutos_faltantes = 0
 
-                excedente_min = efectivo_min - esperados_min
+                excedente_min = max(0, efectivo_min - esperados_min)
                 if excedente_min > 0 and current_user.aplica_horas_extra:
                     auth_extra = AutorizacionHorasExtra.query.filter_by(
                         user_id=current_user.id,
@@ -324,7 +394,7 @@ def checador():
                         asistencia_activa.minutos_permanencia_no_autorizada = excedente_min
                 else:
                     asistencia_activa.minutos_extra_autorizados = 0
-                    asistencia_activa.minutos_permanencia_no_autorizada = excedente_min if excedente_min > 0 else 0
+                    asistencia_activa.minutos_permanencia_no_autorizada = excedente_min
 
             registrar_auditoria(
                 tabla='asistencias',
@@ -362,12 +432,17 @@ def checador():
         ahora_iso=ahora_dt.strftime('%Y-%m-%dT%H:%M:%S'),
         zona_horaria=zona,
         turno_hoy=turno_hoy,
+        ausencia_hoy=ausencia_hoy,
         festivo_hoy=festivo_hoy,
         es_dia_laboral_turno=es_dia_laboral_turno,
         asistencia_activa=asistencia_activa,
         entrada_hoy_local=entrada_hoy_local,
         salida_hoy_local=salida_hoy_local,
         olvido_salida_ayer=olvido_salida_ayer,
+        ventana_entrada_abierta=ventana_entrada_abierta,
+        hora_apertura_entrada=hora_apertura_entrada,
+        salida_inhabilitada_por_tiempo=salida_inhabilitada_por_tiempo,
+        hora_limite_salida=hora_limite_salida,
         requiere_geo=requiere_geo,
         politica=politica,
         ultimos=ultimos
@@ -375,7 +450,7 @@ def checador():
 
 
 # ==============================================================================
-# 2. MI HISTORIAL DE ASISTENCIAS (EMPLEADO)
+# 2. MI HISTORIAL DE ASISTENCIAS (CON CONCEPTOS DE AUSENCIA)
 # ==============================================================================
 
 @bp.route('/asistencia/historial')
@@ -395,45 +470,81 @@ def mi_asistencia():
         fecha_inicio_str = inicio_mes.strftime('%Y-%m-%d')
         fecha_fin_str = hoy_local.strftime('%Y-%m-%d')
 
-    query = Asistencia.query.filter_by(user_id=current_user.id)
+    try:
+        f_ini = datetime.strptime(fecha_inicio_str, '%Y-%m-%d').date() if fecha_inicio_str else hoy_local.replace(day=1)
+    except ValueError:
+        f_ini = hoy_local.replace(day=1)
 
-    if fecha_inicio_str:
-        try:
-            f_ini = datetime.strptime(fecha_inicio_str, '%Y-%m-%d').date()
-            query = query.filter(Asistencia.fecha_laboral >= f_ini)
-        except ValueError:
-            pass
+    try:
+        f_fin = datetime.strptime(fecha_fin_str, '%Y-%m-%d').date() if fecha_fin_str else hoy_local
+    except ValueError:
+        f_fin = hoy_local
 
-    if fecha_fin_str:
-        try:
-            f_fin = datetime.strptime(fecha_fin_str, '%Y-%m-%d').date()
-            query = query.filter(Asistencia.fecha_laboral <= f_fin)
-        except ValueError:
-            pass
+    registros_db = Asistencia.query.filter(
+        Asistencia.user_id == current_user.id,
+        Asistencia.fecha_laboral >= f_ini,
+        Asistencia.fecha_laboral <= f_fin
+    ).all()
 
-    registros = query.order_by(Asistencia.fecha_laboral.desc()).all()
+    fechas_con_asistencia = {r.fecha_laboral for r in registros_db}
 
+    ausencias_rango = AusenciaProgramada.query.filter(
+        AusenciaProgramada.user_id == current_user.id,
+        AusenciaProgramada.fecha_inicio <= f_fin,
+        AusenciaProgramada.fecha_fin >= f_ini
+    ).all()
+
+    registros = []
     resumen = {
         'a_tiempo': 0,
-        'retardo_menor': 0,
-        'retardo_mayor': 0,
-        'faltas': 0,
+        'retardos': 0,
+        'inasistencias': 0,
+        'ausencias_justificadas': 0,
         'horas_efectivas': 0.0
     }
 
-    for r in registros:
+    for r in registros_db:
         r.entrada_local = utc_a_local(r.hora_entrada_utc, zona)
         r.salida_local = utc_a_local(r.hora_salida_utc, zona)
-        if r.estatus_entrada == 'A tiempo':
-            resumen['a_tiempo'] += 1
-        elif r.estatus_entrada == 'Retardo menor':
-            resumen['retardo_menor'] += 1
-        elif r.estatus_entrada == 'Retardo mayor':
-            resumen['retardo_mayor'] += 1
-        elif r.estatus_entrada in ('Falta', 'Falta por retardo'):
-            resumen['faltas'] += 1
-        resumen['horas_efectivas'] += round((r.minutos_tiempo_efectivo or 0) / 60.0, 2)
+        r.es_ausencia = False
 
+        if r.estatus_entrada == 'A tiempo' and r.estatus_salida != 'Inasistencia':
+            resumen['a_tiempo'] += 1
+        elif 'Retardo' in (r.estatus_entrada or ''):
+            resumen['retardos'] += 1
+
+        if r.estatus_entrada in ('Falta', 'Falta por retardo', 'Inasistencia') or r.estatus_salida == 'Inasistencia':
+            resumen['inasistencias'] += 1
+
+        resumen['horas_efectivas'] += round((r.minutos_tiempo_efectivo or 0) / 60.0, 2)
+        registros.append(r)
+
+    class _FilaAusencia:
+        def __init__(self, fecha, aus):
+            self.fecha_laboral = fecha
+            self.turno = None
+            self.entrada_local = None
+            self.salida_local = None
+            self.estatus_entrada = aus.tipo
+            self.estatus_salida = 'Ausencia autorizada'
+            self.minutos_retardo = 0
+            self.minutos_tiempo_efectivo = 0
+            self.minutos_faltantes = 0
+            self.lat_entrada = None
+            self.lng_entrada = None
+            self.modalidad_dia = aus.motivo or 'Sin asistencia requerida'
+            self.es_ausencia = True
+
+    for aus in ausencias_rango:
+        dia = max(f_ini, aus.fecha_inicio)
+        fin = min(f_fin, aus.fecha_fin)
+        while dia <= fin:
+            if dia not in fechas_con_asistencia:
+                registros.append(_FilaAusencia(dia, aus))
+                resumen['ausencias_justificadas'] += 1
+            dia += timedelta(days=1)
+
+    registros = sorted(registros, key=lambda x: x.fecha_laboral, reverse=True)
     resumen['horas_efectivas'] = round(resumen['horas_efectivas'], 2)
 
     return render_template(

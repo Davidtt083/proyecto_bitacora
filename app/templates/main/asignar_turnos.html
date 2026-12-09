@@ -6,28 +6,32 @@
     <title>{{ title }}</title>
     <style>
         body { font-family: 'Segoe UI', sans-serif; background-color: #f0f2f5; margin: 0; padding: 20px; color: #333; }
-        .container { background: white; padding: 25px; border-radius: 15px; box-shadow: 0 5px 25px rgba(0,0,0,0.08); max-width: 1200px; margin: auto; }
+        .container { background: white; padding: 25px; border-radius: 15px; box-shadow: 0 5px 25px rgba(0,0,0,0.08); max-width: 1250px; margin: auto; }
         .header-admin { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }
-        .card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; margin-bottom: 25px; }
-        .grid-form { display: grid; grid-template-columns: 2fr 2fr 1.2fr 1fr; gap: 15px; align-items: end; }
+        .card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; margin-bottom: 22px; }
+        .grid-form { display: grid; grid-template-columns: 2fr 2fr 1.2fr 1fr; gap: 14px; align-items: end; }
+        .grid-ausencia { display: grid; grid-template-columns: 1.5fr 1.5fr 1fr 1fr 1.5fr auto; gap: 12px; align-items: end; }
         .form-group { display: flex; flex-direction: column; }
         label { font-weight: 600; font-size: 12.5px; margin-bottom: 5px; color: #475569; }
-        select, input { padding: 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; }
+        select, input { padding: 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13.5px; box-sizing: border-box; width: 100%; }
         .btn { padding: 10px 16px; text-decoration: none; border-radius: 8px; font-weight: 600; border: none; cursor: pointer; display: inline-block; color: white; font-size: 13.5px; }
         .btn-back { background: #343a40; }
         .btn-primary { background: #007bff; }
-        table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-        th { background-color: #5a5a5a; color: white; padding: 12px; text-align: left; }
-        td { padding: 12px; border-bottom: 1px solid #f0f0f0; }
-        @media (max-width: 850px) { .grid-form { grid-template-columns: 1fr; } }
+        .btn-success { background: #16a34a; }
+        .btn-danger { background: #dc3545; padding: 5px 10px; font-size: 11.5px; }
+        table { width: 100%; border-collapse: collapse; font-size: 13.5px; margin-bottom: 25px; }
+        th { background-color: #5a5a5a; color: white; padding: 11px; text-align: left; }
+        td { padding: 11px; border-bottom: 1px solid #f0f0f0; }
+        .badge-aus { background: #e0f2fe; color: #0369a1; padding: 4px 10px; border-radius: 20px; font-size: 11.5px; font-weight: 700; display: inline-block; }
+        @media (max-width: 950px) { .grid-form, .grid-ausencia { grid-template-columns: 1fr; } }
     </style>
 </head>
 <body>
     <div class="container">
         <div class="header-admin">
             <div>
-                <h2 style="margin: 0;">Horarios rotativos y asignaciones</h2>
-                <p style="margin: 5px 0 0 0; color: #666; font-size: 14px;">Programa cambios de turno sin alterar el cálculo histórico de asistencias pasadas.</p>
+                <h2 style="margin: 0;">Horarios rotativos y ausencias laborales</h2>
+                <p style="margin: 5px 0 0 0; color: #666; font-size: 14px;">Configura cambios de turno y registra vacaciones, incapacidades o permisos por colaborador.</p>
             </div>
             <a href="{{ url_for('main.turnos_list') }}" class="btn btn-back">← Volver a turnos</a>
         </div>
@@ -43,12 +47,13 @@
         {% endwith %}
 
         <div class="card">
-            <h3 style="margin-top: 0; font-size: 15px;">Programar o rotar turno de empleado</h3>
+            <h3 style="margin-top: 0; font-size: 15px;">1. Programar o rotar turno de empleado</h3>
             <form method="POST" class="grid-form">
+                <input type="hidden" name="accion_form" value="asignar_turno">
                 <div class="form-group">
-                    <label>Empleado</label>
+                    <label>Colaborador</label>
                     <select name="user_id" required>
-                        <option value="">--- Selecciona un empleado ---</option>
+                        <option value="">--- Selecciona un colaborador ---</option>
                         {% for emp in empleados %}
                         <option value="{{ emp.id }}" {{ 'selected' if filtro_user_id == emp.id }}>{{ emp.nombre }} ({{ emp.empresa or '-' }})</option>
                         {% endfor %}
@@ -71,20 +76,94 @@
             </form>
         </div>
 
+        <div class="card" style="background: #f0f9ff; border-color: #bae6fd;">
+            <h3 style="margin-top: 0; font-size: 15px; color: #0369a1;">2. Registrar vacaciones, incapacidad o permiso laboral (no registra asistencia)</h3>
+            <form method="POST" class="grid-ausencia">
+                <input type="hidden" name="accion_form" value="registrar_ausencia">
+                <div class="form-group">
+                    <label>Colaborador</label>
+                    <select name="user_id" required>
+                        <option value="">--- Selecciona ---</option>
+                        {% for emp in empleados %}
+                        <option value="{{ emp.id }}" {{ 'selected' if filtro_user_id == emp.id }}>{{ emp.nombre }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Concepto</label>
+                    <select name="tipo_ausencia" required>
+                        <option value="Vacaciones">Vacaciones</option>
+                        <option value="Incapacidad">Incapacidad</option>
+                        <option value="Permiso de paternidad">Permiso de paternidad</option>
+                        <option value="Permiso de maternidad">Permiso de maternidad</option>
+                        <option value="Permiso con goce">Permiso laboral con goce</option>
+                        <option value="Permiso sin goce">Permiso laboral sin goce</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Desde</label>
+                    <input type="date" name="fecha_inicio_ausencia" value="{{ hoy_str }}" required>
+                </div>
+                <div class="form-group">
+                    <label>Hasta</label>
+                    <input type="date" name="fecha_fin_ausencia" value="{{ hoy_str }}" required>
+                </div>
+                <div class="form-group">
+                    <label>Observaciones (opcional)</label>
+                    <input type="text" name="motivo_ausencia" placeholder="Ej. Folio IMSS, periodo anual...">
+                </div>
+                <button type="submit" class="btn btn-success" style="height: 41px;">Registrar ausencia</button>
+            </form>
+        </div>
+
         <form method="GET" style="margin-bottom: 15px; display: flex; gap: 10px; align-items: center;">
-            <label style="margin: 0;">Filtrar historial por empleado:</label>
+            <label style="margin: 0;">Filtrar registros por colaborador:</label>
             <select name="user_id" onchange="this.form.submit()" style="width: 300px;">
-                <option value="">Todos los empleados</option>
+                <option value="">Todos los colaboradores</option>
                 {% for emp in empleados %}
                 <option value="{{ emp.id }}" {{ 'selected' if filtro_user_id == emp.id }}>{{ emp.nombre }}</option>
                 {% endfor %}
             </select>
         </form>
 
+        <h4 style="margin-bottom: 8px;">Ausencias registradas (vacaciones, incapacidades y permisos)</h4>
         <table>
             <thead>
                 <tr>
-                    <th>Empleado</th>
+                    <th>Colaborador</th>
+                    <th>Concepto</th>
+                    <th>Desde</th>
+                    <th>Hasta</th>
+                    <th>Observaciones</th>
+                    <th>Acción</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for a in ausencias %}
+                <tr>
+                    <td><strong>{{ a.empleado.nombre }}</strong></td>
+                    <td><span class="badge-aus">{{ a.tipo }}</span></td>
+                    <td>{{ a.fecha_inicio.strftime('%d/%m/%Y') }}</td>
+                    <td>{{ a.fecha_fin.strftime('%d/%m/%Y') }}</td>
+                    <td>{{ a.motivo or '-' }}</td>
+                    <td>
+                        <form action="{{ url_for('main.eliminar_ausencia', ausencia_id=a.id) }}" method="POST" style="margin: 0;" onsubmit="return confirm('¿Eliminar esta ausencia programada?');">
+                            <button type="submit" class="btn btn-danger">Eliminar</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+                {% if not ausencias %}
+                <tr><td colspan="6" style="text-align: center; padding: 20px; color: #888;">No hay vacaciones, incapacidades ni permisos registrados.</td></tr>
+                {% endif %}
+            </tbody>
+        </table>
+
+        <h4 style="margin-bottom: 8px;">Historial de turnos asignados</h4>
+        <table>
+            <thead>
+                <tr>
+                    <th>Colaborador</th>
                     <th>Turno</th>
                     <th>Vigencia desde</th>
                     <th>Vigencia hasta</th>
@@ -108,7 +187,7 @@
                 </tr>
                 {% endfor %}
                 {% if not historial %}
-                <tr><td colspan="5" style="text-align: center; padding: 30px; color: #888;">No hay asignaciones registradas aún.</td></tr>
+                <tr><td colspan="5" style="text-align: center; padding: 20px; color: #888;">No hay asignaciones registradas aún.</td></tr>
                 {% endif %}
             </tbody>
         </table>

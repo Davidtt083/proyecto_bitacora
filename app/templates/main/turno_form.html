@@ -45,7 +45,7 @@
         {% endwith %}
 
         <div class="info-lft">
-            <strong>Límites legales Art. 61 LFT:</strong> jornada diurna máximo <strong>8 h</strong>, jornada nocturna máximo <strong>7 h</strong> y jornada mixta máximo <strong>7.5 h</strong>. El cálculo de horas efectivas se realiza automáticamente y bloquea cualquier horario que exceda la ley.
+            <strong>Límites legales Art. 61 LFT:</strong> jornada diurna máximo <strong>8 h</strong>, jornada nocturna máximo <strong>7 h</strong> y jornada mixta máximo <strong>7.5 h</strong>. El cálculo de horas efectivas se realiza automáticamente.
         </div>
 
         {% set dias_actuales = turno.dias_laborales.split(',') if turno and turno.dias_laborales else ['1','2','3','4','5'] %}
@@ -106,23 +106,15 @@
                 </div>
 
                 <div class="form-group">
-                    <label>Minutos de tolerancia (a tiempo)</label>
-                    <input type="number" min="0" name="minutos_tolerancia" required value="{{ turno.minutos_tolerancia if turno else '10' }}">
+                    <label>Tolerancia entrada "A tiempo" (minutos posteriores)</label>
+                    <input type="number" min="0" name="minutos_tolerancia" required value="{{ turno.minutos_tolerancia if turno else '15' }}">
+                    <small style="color: #64748b; margin-top: 4px;">También abre el checador 15 min antes de la entrada.</small>
                 </div>
 
                 <div class="form-group">
-                    <label>Límite retardo menor (minutos)</label>
-                    <input type="number" min="0" name="minutos_retardo_menor" required value="{{ turno.minutos_retardo_menor if turno else '20' }}">
-                </div>
-
-                <div class="form-group">
-                    <label>Límite retardo mayor (minutos)</label>
-                    <input type="number" min="0" name="minutos_retardo_mayor" required value="{{ turno.minutos_retardo_mayor if turno else '30' }}">
-                </div>
-
-                <div class="form-group">
-                    <label>Límite para bloqueo automático y falta (minutos)</label>
+                    <label>Límite para "Inasistencia" en entrada (minutos)</label>
                     <input type="number" min="0" name="minutos_bloqueo_falta" required value="{{ turno.minutos_bloqueo_falta if turno else '30' }}">
+                    <small style="color: #64748b; margin-top: 4px;">Entre la tolerancia y este minuto se marca "Retardo"; después es "Inasistencia".</small>
                 </div>
 
                 <div class="form-group full">
@@ -173,7 +165,7 @@
 
             let diffMin = salMin - entMin;
             if (diffMin <= 0) {
-                diffMin += 24 * 60; // Turnos nocturnos que cruzan medianoche
+                diffMin += 24 * 60;
             }
 
             const efectivosMin = diffMin - comidaMin;
@@ -194,7 +186,6 @@
                 btn.disabled = false;
             }
         }
-
         document.addEventListener('DOMContentLoaded', recalcularJornada);
     </script>
 </body>

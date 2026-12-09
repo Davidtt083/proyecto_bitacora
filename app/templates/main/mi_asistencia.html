@@ -24,6 +24,7 @@
         .b-ok { background: #dcfce7; color: #166534; }
         .b-warn { background: #fef3c7; color: #92400e; }
         .b-err { background: #fee2e2; color: #991b1b; }
+        .b-info { background: #e0f2fe; color: #0369a1; }
         @media (max-width: 800px) { .summary-grid { grid-template-columns: repeat(2, 1fr); } }
     </style>
 </head>
@@ -42,9 +43,9 @@
 
         <div class="summary-grid">
             <div class="sum-card"><div class="sum-num" style="color: #16a34a;">{{ resumen.a_tiempo }}</div><div class="sum-lbl">A tiempo</div></div>
-            <div class="sum-card"><div class="sum-num" style="color: #d97706;">{{ resumen.retardo_menor }}</div><div class="sum-lbl">Retardos menores</div></div>
-            <div class="sum-card"><div class="sum-num" style="color: #ea580c;">{{ resumen.retardo_mayor }}</div><div class="sum-lbl">Retardos mayores</div></div>
-            <div class="sum-card"><div class="sum-num" style="color: #dc2626;">{{ resumen.faltas }}</div><div class="sum-lbl">Faltas</div></div>
+            <div class="sum-card"><div class="sum-num" style="color: #d97706;">{{ resumen.retardos }}</div><div class="sum-lbl">Retardos</div></div>
+            <div class="sum-card"><div class="sum-num" style="color: #dc2626;">{{ resumen.inasistencias }}</div><div class="sum-lbl">Inasistencias</div></div>
+            <div class="sum-card"><div class="sum-num" style="color: #0369a1;">{{ resumen.ausencias_justificadas }}</div><div class="sum-lbl">Vacaciones / permisos</div></div>
             <div class="sum-card"><div class="sum-num" style="color: #0056b3;">{{ resumen.horas_efectivas }} h</div><div class="sum-lbl">Horas efectivas</div></div>
         </div>
 
@@ -67,12 +68,12 @@
                     <th>Turno</th>
                     <th>Entrada</th>
                     <th>Salida</th>
-                    <th>Estatus entrada</th>
+                    <th>Estatus entrada / concepto</th>
                     <th>Estatus salida</th>
                     <th>Retardo</th>
                     <th>Tiempo efectivo</th>
                     <th>Faltante</th>
-                    <th>Modalidad / ubicación</th>
+                    <th>Observación / ubicación</th>
                 </tr>
             </thead>
             <tbody>
@@ -83,11 +84,25 @@
                     <td>{{ r.entrada_local.strftime('%H:%M:%S') if r.entrada_local else '-' }}</td>
                     <td>{{ r.salida_local.strftime('%H:%M:%S') if r.salida_local else '-' }}</td>
                     <td>
+                        {% if r.es_ausencia %}
+                        <span class="badge b-info">{{ r.estatus_entrada }}</span>
+                        {% else %}
                         <span class="badge {% if r.estatus_entrada == 'A tiempo' %}b-ok{% elif 'Retardo' in r.estatus_entrada %}b-warn{% else %}b-err{% endif %}">
                             {{ r.estatus_entrada }}
                         </span>
+                        {% endif %}
                     </td>
-                    <td>{{ r.estatus_salida or 'Pendiente' }}</td>
+                    <td>
+                        {% if r.estatus_salida == 'A tiempo' %}
+                        <span class="badge b-ok">A tiempo</span>
+                        {% elif r.estatus_salida == 'Salida anticipada' %}
+                        <span class="badge b-warn">Salida anticipada</span>
+                        {% elif r.estatus_salida == 'Inasistencia' %}
+                        <span class="badge b-err">Inasistencia</span>
+                        {% else %}
+                        {{ r.estatus_salida or 'Pendiente' }}
+                        {% endif %}
+                    </td>
                     <td>{{ r.minutos_retardo }} min</td>
                     <td>{{ (r.minutos_tiempo_efectivo / 60)|round(2) }} h</td>
                     <td>{{ r.minutos_faltantes }} min</td>

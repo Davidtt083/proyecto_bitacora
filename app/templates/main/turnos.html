@@ -6,13 +6,14 @@
     <title>{{ title }}</title>
     <style>
         body { font-family: 'Segoe UI', sans-serif; background-color: #f0f2f5; margin: 0; padding: 20px; color: #333; }
-        .container { background: white; padding: 25px; border-radius: 15px; box-shadow: 0 5px 25px rgba(0,0,0,0.08); max-width: 1300px; margin: auto; }
+        .container { background: white; padding: 25px; border-radius: 15px; box-shadow: 0 5px 25px rgba(0,0,0,0.08); max-width: 1350px; margin: auto; }
         .header-admin { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }
         .btn { padding: 10px 16px; text-decoration: none; border-radius: 8px; font-weight: 600; border: none; cursor: pointer; display: inline-block; color: white; font-size: 13.5px; }
         .btn-back { background: #343a40; }
         .btn-primary { background: #007bff; }
         .btn-success { background: #28a745; }
         .btn-info { background: #17a2b8; }
+        .btn-danger { background: #dc3545; }
         .btn-sm { padding: 6px 10px; font-size: 12px; }
         table { width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 13.5px; }
         th { background-color: #5a5a5a; color: white; padding: 12px; text-align: left; }
@@ -28,11 +29,11 @@
         <div class="header-admin">
             <div>
                 <h2 style="margin: 0;">Gestión de turnos y horarios</h2>
-                <p style="margin: 5px 0 0 0; color: #666; font-size: 14px;">Configura jornadas laborales (Art. 61 LFT), márgenes de tolerancia y retardos.</p>
+                <p style="margin: 5px 0 0 0; color: #666; font-size: 14px;">Configura jornadas laborales (Art. 61 LFT), tolerancias de entrada y días laborales.</p>
             </div>
             <div style="display: flex; gap: 10px; flex-wrap: wrap;">
                 <a href="{{ url_for('main.turno_form') }}" class="btn btn-success">+ Nuevo turno</a>
-                <a href="{{ url_for('main.asignar_turnos') }}" class="btn btn-info">Horarios rotativos</a>
+                <a href="{{ url_for('main.asignar_turnos') }}" class="btn btn-info">Horarios rotativos y ausencias</a>
                 <a href="{{ url_for('main.admin_home') }}" class="btn btn-back">← Volver al inicio</a>
             </div>
         </div>
@@ -55,7 +56,7 @@
                     <th>Tipo de horario</th>
                     <th>Horario oficial</th>
                     <th>Duración</th>
-                    <th>Tolerancia / retardos / falta</th>
+                    <th>Reglas de entrada</th>
                     <th>Días laborales</th>
                     <th>Estado</th>
                     <th>Acciones</th>
@@ -74,9 +75,9 @@
                     <td>{{ t.hora_entrada_oficial.strftime('%H:%M') }} - {{ t.hora_salida_oficial.strftime('%H:%M') }}</td>
                     <td>{{ t.horas_jornada_esperadas }} h</td>
                     <td style="font-size: 12px; color: #475569;">
-                        A tiempo: ≤ {{ t.minutos_tolerancia }} min<br>
-                        Menor: ≤ {{ t.minutos_retardo_menor }} min · Mayor: ≤ {{ t.minutos_retardo_mayor }} min<br>
-                        Bloqueo/falta: > {{ t.minutos_bloqueo_falta }} min
+                        A tiempo: -15 a +{{ t.minutos_tolerancia }} min<br>
+                        Retardo: {{ t.minutos_tolerancia + 1 }} a {{ t.minutos_bloqueo_falta }} min<br>
+                        Inasistencia: &gt; {{ t.minutos_bloqueo_falta }} min
                     </td>
                     <td style="font-size: 12px;">{{ t.dias_texto }}</td>
                     <td>
@@ -87,19 +88,44 @@
                         {% endif %}
                     </td>
                     <td>
-                        <div style="display: flex; gap: 6px;">
+                        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
                             <a href="{{ url_for('main.turno_form', turno_id=t.id) }}" class="btn btn-primary btn-sm">Editar</a>
                             <form action="{{ url_for('main.turno_toggle', turno_id=t.id) }}" method="POST" style="margin: 0;">
                                 <button type="submit" class="btn btn-sm" style="background: {{ '#6c757d' if t.activo else '#28a745' }};">
                                     {{ 'Desactivar' if t.activo else 'Activar' }}
                                 </button>
                             </form>
+                            <form id="form-del-turno-{{ t.id }}" action="{{ url_for('main.turno_delete', turno_id=t.id) }}" method="POST" style="margin: 0;">
+                                <button type="button" class="btn btn-danger btn-sm" onclick="confirmarEliminarTurno({{ t.id }}, '{{ t.nombre|e }}')">Eliminar</button>
+                            </form>
                         </div>
                     </td>
                 </tr>
                 {% endfor %}
+                {% if not turnos %}
+                <tr><td colspan="9" style="text-align: center; padding: 30px; color: #64748b;">No hay turnos registrados.</td></tr>
+                {% endif %}
             </tbody>
         </table>
     </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script>
+        function confirmarEliminarTurno(id, nombre) {
+            Swal.fire({
+                title: '¿Eliminar turno?',
+                html: `Se eliminará permanentemente el horario <strong>${nombre}</strong> de la lista.`,
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonText: 'Sí, eliminar',
+                cancelButtonText: 'Cancelar',
+                confirmButtonColor: '#dc3545'
+            }).then((res) => {
+                if (res.isConfirmed) {
+                    document.getElementById('form-del-turno-' + id).submit();
+                }
+            });
+        }
+    </script>
 </body>
 </html>
